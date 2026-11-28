@@ -11,28 +11,10 @@ import { kubaiMixed } from './kubai-colors.ts';
 import { LiveDuration, roomSummary, StatusDot, useRooms } from './live-status.tsx';
 import type { Room } from './live-status.tsx';
 import { PlatformIcon } from './platform-icon.tsx';
-import { useReminderCards } from './reminders.tsx';
 import { rpc } from './rpc.ts';
-import { SuggestionList } from './suggestion-panel.tsx';
 import { conversationsKey, useWorkspace, workspaceKey } from './workspace-context.ts';
 
 export type Conversation = Awaited<ReturnType<typeof rpc.conversations.list>>[number];
-
-/** 聊天会话顶部：当前会话的实时建议卡片。 */
-export function AssistantReminders({ conversationId }: { conversationId: string }) {
-  const { cards } = useReminderCards(conversationId);
-
-  if (!cards.length) {
-    return null;
-  }
-
-  return (
-    <SuggestionList
-      cards={cards}
-      className="grid max-h-[40%] shrink-0 gap-1.5 overflow-y-auto px-3 pb-2"
-    />
-  );
-}
 
 function useLiveAction(action: 'start' | 'end') {
   const { id: workspaceId } = useWorkspace();

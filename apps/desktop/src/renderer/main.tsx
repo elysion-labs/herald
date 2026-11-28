@@ -60,7 +60,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 
 import { attachmentPattern } from '../shared/attachments.ts';
-import { AssistantReminders, LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
+import { LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
 import type { Conversation } from './assistant-mode.tsx';
 import { BrowserPane } from './browser-pane.tsx';
 import { AttachmentChip, ChatComposer } from './chat-composer.tsx';
@@ -490,11 +490,6 @@ function ConversationBody({
         conversationId={conversation.id}
         isAssistant={conversation.mode === 'assistant'}
       />
-      {conversation.mode === 'chat' && conversation.liveStartedAt && (
-        <div className="mx-auto w-full max-w-3xl">
-          <AssistantReminders conversationId={conversation.id} />
-        </div>
-      )}
       <div className="relative min-h-0 flex-1">
         <ChatSession key={conversation.id} id={conversation.id} />
       </div>

@@ -331,12 +331,15 @@ export function SuggestionList({
   currentId?: string;
   className?: string;
 }) {
-  const ordered = cards.toReversed();
+  // 待处理的在前（最新的在最上面），已处理的统一排到后面。
+  const newest = cards.toReversed();
+  const pending = newest.filter(card => !card.verdict);
+  const resolved = newest.filter(card => card.verdict);
 
   return (
     <ol className={className} aria-label="直播建议">
-      {ordered.map((card, index) => {
-        const previous = ordered[index - 1];
+      {pending.map((card, index) => {
+        const previous = pending[index - 1];
 
         const earlier =
           currentId !== undefined &&
@@ -354,6 +357,14 @@ export function SuggestionList({
           </Fragment>
         );
       })}
+      {resolved.length > 0 && pending.length > 0 && (
+        <li className="suggestion-divider" aria-hidden="true">
+          已处理
+        </li>
+      )}
+      {resolved.map(card => (
+        <SuggestionCard key={card.key} card={card} feedbackId={currentId} />
+      ))}
     </ol>
   );
 }
