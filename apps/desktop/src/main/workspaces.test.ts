@@ -102,6 +102,35 @@ describe('工作区', () => {
     }
   });
 
+  it('删除普通会话，拒绝删除直播助手会话和其他工作区的会话', async () => {
+    const { rpc, close } = setup();
+
+    try {
+      const [a] = await rpc.workspaces.list();
+      const b = await rpc.workspaces.create({ name: '另一场直播' });
+      const workspaceA = { workspaceId: a.id };
+      const [assistant] = await rpc.conversations.list(workspaceA);
+      const { id } = await rpc.conversations.create(workspaceA);
+
+      await expect(rpc.conversations.remove({ workspaceId: b.id, id })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      await expect(
+        rpc.conversations.remove({ ...workspaceA, id: assistant.id }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+
+      await rpc.conversations.remove({ ...workspaceA, id });
+      expect((await rpc.conversations.list(workspaceA)).map(item => item.id)).toEqual([
+        assistant.id,
+      ]);
+      await expect(rpc.conversations.history({ ...workspaceA, id })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+    } finally {
+      close();
+    }
+  });
+
   it('拒绝重复直播间，合并弹幕，同一助手会话结束后保存双平台快照', async () => {
     for (const adapter of Object.values(adapters)) {
       vi.spyOn(adapter, 'createChat').mockReturnValue({

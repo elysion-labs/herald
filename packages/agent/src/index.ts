@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import type { CreateAgentSessionOptions } from '@earendil-works/pi-coding-agent';
@@ -26,6 +27,14 @@ export function createSessionStore(dataDirectory: string) {
       const path = SessionManager.findById(cwd, id, directory);
 
       return path ? SessionManager.open(path, directory, cwd) : undefined;
+    },
+    /** 删除会话的 jsonl 记录；文件不存在时什么也不做。 */
+    remove(id: string) {
+      const path = SessionManager.findById(cwd, id, directory);
+
+      if (path) {
+        rmSync(path, { force: true });
+      }
     },
     async list() {
       const sessions = await SessionManager.list(cwd, directory);

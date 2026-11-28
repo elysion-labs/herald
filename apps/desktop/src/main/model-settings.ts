@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { getSupportedThinkingLevels, ModelRuntime } from '@herald/agent';
 import { ORPCError } from '@orpc/server';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { safeStorage } from 'electron';
 import { z } from 'zod';
 
@@ -12,6 +12,7 @@ import type {
   customProviderInput,
   modelDiscovery,
   presetKeyInput,
+  removeProviderInput,
 } from '../shared/model-settings.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
@@ -225,6 +226,22 @@ export function openModelSettings(db: Database, directory: string) {
       db.transaction(() => {
         writeProvider(provider);
         storeKey(customKey(provider), encrypted, clearKey);
+      });
+    },
+    /** 删除自定义供应商和它的密钥；选了它的会话改回默认模型。 */
+    removeCustom({ id }: z.infer<typeof removeProviderInput>) {
+      const row = readProvider(id);
+
+      if (!row) {
+        throw new ORPCError('NOT_FOUND', { message: '找不到这个供应商' });
+      }
+
+      db.transaction(() => {
+        db.delete(customModelProviders).where(eq(customModelProviders.id, id)).run();
+        deleteKey(customKey(row.config));
+        db.delete(conversationModels)
+          .where(sql`json_extract(${conversationModels.choice}, '$.provider') = ${id}`)
+          .run();
       });
     },
     async discover(input: z.infer<typeof modelDiscovery>) {

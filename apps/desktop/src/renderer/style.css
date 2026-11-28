@@ -410,6 +410,24 @@ a:focus-visible {
   height: 30px;
   font-size: 0.8125rem;
 }
+/* 删除按钮悬停或聚焦时才出现，盖在行尾。 */
+.session-row {
+  position: relative;
+}
+.session-delete {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease;
+}
+.session-row:is(:hover, :focus-within) .session-delete {
+  opacity: 1;
+}
+.session-row:is(:hover, :focus-within) .session-link {
+  padding-right: 30px;
+}
 
 .workspace-browser-layer {
   position: absolute;
@@ -1349,24 +1367,24 @@ svg.lucide-chevron-down {
 }
 
 /* 列表依次浮现：会话、记忆、浏览器标签 */
-.session-list .session-link,
+.session-list .session-row,
 .memory-row,
 .settings-stack > * {
   animation: fade-up 280ms var(--ease-out) both;
 }
-:is(.session-list .session-link, .memory-row, .settings-stack > *):nth-child(2) {
+:is(.session-list .session-row, .memory-row, .settings-stack > *):nth-child(2) {
   animation-delay: 30ms;
 }
-:is(.session-list .session-link, .memory-row, .settings-stack > *):nth-child(3) {
+:is(.session-list .session-row, .memory-row, .settings-stack > *):nth-child(3) {
   animation-delay: 60ms;
 }
-:is(.session-list .session-link, .memory-row, .settings-stack > *):nth-child(4) {
+:is(.session-list .session-row, .memory-row, .settings-stack > *):nth-child(4) {
   animation-delay: 90ms;
 }
-:is(.session-list .session-link, .memory-row, .settings-stack > *):nth-child(5) {
+:is(.session-list .session-row, .memory-row, .settings-stack > *):nth-child(5) {
   animation-delay: 120ms;
 }
-:is(.session-list .session-link, .memory-row, .settings-stack > *):nth-child(n + 6) {
+:is(.session-list .session-row, .memory-row, .settings-stack > *):nth-child(n + 6) {
   animation-delay: 150ms;
 }
 .browser-tab {

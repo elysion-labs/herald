@@ -60,6 +60,8 @@ export const customProviderInput = z.object({
 
 export const presetKeyInput = z.object({ provider: modelId, ...credential });
 
+export const removeProviderInput = z.object({ id: customProvider.shape.id });
+
 export const modelDiscovery = z.object({
   id: customProvider.shape.id,
   baseUrl,

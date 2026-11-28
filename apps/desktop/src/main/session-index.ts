@@ -44,6 +44,17 @@ export function openSessionIndex(db: Database, directory: string, workspaceId: s
 
       return getConversation(id);
     },
+    /** 删除普通会话：索引、模型选择（外键级联）和 session jsonl。直播助手会话不能删除。 */
+    remove(id: string) {
+      const conversation = getConversation(id);
+
+      if (conversation.mode === 'assistant') {
+        throw new ORPCError('BAD_REQUEST', { message: '直播助手会话不能删除' });
+      }
+
+      db.delete(conversations).where(byId(id)).run();
+      store.remove(id);
+    },
     list: () =>
       db
         .select()

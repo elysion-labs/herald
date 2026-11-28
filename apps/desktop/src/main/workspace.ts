@@ -7,6 +7,7 @@ import { openDanmakuStore } from '@herald/danmaku';
 import { assistantSettings } from '@herald/live-assistant/settings';
 import type { AssistantSettings } from '@herald/live-assistant/settings';
 import { openMemoryLibrary } from '@herald/memory-tool';
+import { ORPCError } from '@orpc/server';
 import { eq } from 'drizzle-orm';
 
 import type { Attachment } from '../shared/attachments.ts';
@@ -91,6 +92,13 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
         .map(row =>
           row.mode === 'assistant' && !row.liveStartedAt ? { ...row, livePlatforms: bound } : row,
         );
+    },
+    remove(id: string) {
+      if (runtime.isRunning(id)) {
+        throw new ORPCError('CONFLICT', { message: '这个会话正在回复，结束后再删除' });
+      }
+
+      sessions.remove(id);
     },
     setModelChoice(id: string, choice: ChatModelChoice) {
       sessions.conversation(id);

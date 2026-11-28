@@ -1,10 +1,21 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import Messages from 'kubai-icons-react/icons/messages';
-import { ChevronRight, ListFilter, Plus, Search } from 'lucide-react';
+import { ChevronRight, ListFilter, Plus, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +30,8 @@ import type { Conversation } from './assistant-mode.tsx';
 import { kubaiMixed } from './kubai-colors.ts';
 import { PlatformIcons } from './live-status.tsx';
 import { useReminderCards } from './reminders.tsx';
+import { rpc } from './rpc.ts';
+import { conversationsKey, useWorkspace, workspaceKey } from './workspace-context.ts';
 
 export function sessionSearch(search: Record<string, unknown>): { filter?: 'live' } {
   return { filter: search.filter === 'live' ? 'live' : undefined };
@@ -239,17 +252,93 @@ function SessionRow({
   const pending = cards.some(card => card.done && !card.verdict);
 
   return (
-    <Link
-      to="/chat/$id"
-      params={{ id: conversation.id }}
-      search={search}
-      activeOptions={{ exact: true }}
-      className="nav-item session-link"
-      activeProps={{ 'data-current': true }}
+    <div className="session-row">
+      <Link
+        to="/chat/$id"
+        params={{ id: conversation.id }}
+        search={search}
+        activeOptions={{ exact: true }}
+        className="nav-item session-link"
+        activeProps={{ 'data-current': true }}
+      >
+        <PlatformIcons platforms={conversation.livePlatforms} size={13} />
+        <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
+        {pending && <span className="session-reminder-dot" role="img" aria-label="有待处理提醒" />}
+      </Link>
+      <DeleteSession conversation={conversation} search={search} />
+    </div>
+  );
+}
+
+/** 删除会话：聊天记录一起删除，无法恢复，所以先确认。 */
+function DeleteSession({
+  conversation,
+  search,
+}: {
+  conversation: Conversation;
+  search: SessionSearch;
+}) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const { id: workspaceId } = useWorkspace();
+  const current = useParams({ strict: false }).id === conversation.id;
+  const [open, setOpen] = useState(false);
+
+  const remove = useMutation({
+    mutationFn: () => rpc.conversations.remove({ workspaceId, id: conversation.id }),
+    async onSuccess() {
+      setOpen(false);
+
+      if (current) {
+        await navigate({ to: '/chat', search });
+      }
+
+      client.removeQueries({
+        queryKey: [...workspaceKey(workspaceId), 'history', conversation.id],
+      });
+      await client.invalidateQueries({ queryKey: conversationsKey(workspaceId) });
+    },
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+        remove.reset();
+      }}
     >
-      <PlatformIcons platforms={conversation.livePlatforms} size={13} />
-      <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
-      {pending && <span className="session-reminder-dot" role="img" aria-label="有待处理提醒" />}
-    </Link>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="session-delete text-muted-foreground hover:text-destructive rounded-md"
+          aria-label={`删除会话 ${conversation.title}`}
+        >
+          <Trash2 />
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>删除会话？</DialogTitle>
+          <DialogDescription>
+            「{conversation.title}」的聊天记录会一起删除，无法恢复。
+          </DialogDescription>
+        </DialogHeader>
+        {remove.isError && (
+          <p role="alert" className="text-destructive text-xs">
+            {remove.error.message}
+          </p>
+        )}
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost">取消</Button>
+          </DialogClose>
+          <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            删除
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

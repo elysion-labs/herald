@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -527,9 +527,10 @@ function CustomProviderForm({
         </div>
         <FieldError>{(save.error ?? discover.error)?.message}</FieldError>
         <ProviderSaveFooter
-          existing={Boolean(existing)}
+          existing={existing}
           pending={save.isPending}
           saved={save.isSuccess}
+          onRemoved={() => onCreated(fields.id)}
         />
       </FieldGroup>
     </form>
@@ -540,13 +541,16 @@ function ProviderSaveFooter({
   existing,
   pending,
   saved,
+  onRemoved,
 }: {
-  existing: boolean;
+  existing?: ConfiguredProvider;
   pending: boolean;
   saved: boolean;
+  onRemoved: () => void;
 }) {
   return (
     <div className="flex items-center justify-end gap-2">
+      {existing && <RemoveProviderButton id={existing.id} onRemoved={onRemoved} />}
       {saved && (
         <span role="status" className="text-muted-foreground text-sm">
           已保存
@@ -555,6 +559,50 @@ function ProviderSaveFooter({
       <Button type="submit" disabled={pending}>
         {existing ? '保存供应商' : '创建供应商'}
       </Button>
+    </div>
+  );
+}
+
+/** 点两次才删除：第一次变成“确认删除”，3 秒内不点就恢复。 */
+function RemoveProviderButton({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+  const client = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    if (!confirming) {
+      return;
+    }
+
+    const timer = setTimeout(() => setConfirming(false), 3000);
+
+    return () => clearTimeout(timer);
+  }, [confirming]);
+
+  const remove = useMutation({
+    mutationFn: () => rpc.models.removeCustom({ id }),
+    async onSuccess() {
+      await client.invalidateQueries({ queryKey: modelCatalogQuery.queryKey });
+      onRemoved();
+    },
+  });
+
+  return (
+    <div className="mr-auto flex items-center gap-2">
+      <Button
+        type="button"
+        variant={confirming ? 'destructive' : 'ghost'}
+        className={confirming ? undefined : 'text-destructive hover:text-destructive'}
+        disabled={remove.isPending}
+        onClick={() => (confirming ? remove.mutate() : setConfirming(true))}
+      >
+        <Trash2 data-icon="inline-start" />
+        {confirming ? '确认删除' : '删除供应商'}
+      </Button>
+      {remove.isError && (
+        <span role="alert" className="text-destructive text-xs">
+          {remove.error.message}
+        </span>
+      )}
     </div>
   );
 }

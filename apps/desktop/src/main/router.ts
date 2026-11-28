@@ -15,6 +15,7 @@ import {
   customProviderInput,
   modelDiscovery,
   presetKeyInput,
+  removeProviderInput,
 } from '../shared/model-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import type { createWorkspaceBrowser } from './browser.ts';
@@ -270,6 +271,9 @@ export function createRouter(
       state: os.handler(() => models.state()),
       saveKey: os.input(presetKeyInput).handler(({ input }) => models.saveKey(input)),
       saveCustom: os.input(customProviderInput).handler(({ input }) => models.saveCustom(input)),
+      removeCustom: os
+        .input(removeProviderInput)
+        .handler(({ input }) => models.removeCustom(input)),
       discover: os.input(modelDiscovery).handler(({ input }) => models.discover(input)),
       choice: os.input(conversationInput).handler(({ input }) => {
         get(input.workspaceId).conversation(input.id);
@@ -284,6 +288,9 @@ export function createRouter(
     conversations: {
       list: os.input(workspaceInput).handler(({ input }) => get(input.workspaceId).list()),
       create: os.input(workspaceInput).handler(({ input }) => get(input.workspaceId).create()),
+      remove: os
+        .input(conversationInput)
+        .handler(({ input }) => get(input.workspaceId).remove(input.id)),
       history: os
         .input(conversationInput)
         .handler(({ input }) => get(input.workspaceId).history(input.id)),
