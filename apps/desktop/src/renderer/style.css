@@ -967,9 +967,58 @@ a:focus-visible {
   padding-block: 8px;
   background: transparent;
 }
-.suggestion-card[data-state='resolved'] .suggestion-body {
+.suggestion-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.suggestion-divider::before,
+.suggestion-divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+  content: '';
+}
+.suggestion-resolved-body {
   padding-top: 8px;
-  opacity: 0.7;
+  opacity: 0.75;
+}
+.suggestion-lines {
+  display: grid;
+}
+/* 每条话术一行，条目之间用细线分开。 */
+.suggestion-line {
+  display: flex;
+  gap: 8px;
+  padding-block: 8px;
+}
+.suggestion-line:first-child {
+  padding-top: 0;
+}
+.suggestion-line:last-child {
+  padding-bottom: 0;
+}
+.suggestion-line + .suggestion-line {
+  border-top: 1px solid var(--border);
+}
+.suggestion-line[data-adopted] {
+  margin-inline: -6px;
+  padding-inline: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.suggestion-note {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .suggestion-body .chat-markdown {
   font-size: 13px;

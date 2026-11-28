@@ -14,7 +14,17 @@ import { reminderType, subscribeToReplies } from './conversation-messages.ts';
 import type { AgentSession, LiveTurn } from './conversation-messages.ts';
 import type { createSessionStore } from './index.ts';
 import { createLiveAgent } from './index.ts';
+import { createSuggestTool } from './suggest-tool.ts';
 import { createViewerProfileTools } from './viewer-tool.ts';
+
+/** 没有调用 suggest 时，正文不是空的、也不是 SKIP 才算给出了提醒。 */
+function hasReplyText(reply: { content: readonly { type: string; text?: string }[] }) {
+  const text = reply.content
+    .flatMap(part => (part.type === 'text' && part.text ? [part.text] : []))
+    .join('');
+
+  return text.trim() !== '' && !/^\s*SKIP\s*$/i.test(text);
+}
 
 export type AgentTools = Parameters<typeof createLiveAgent>[0]['tools'];
 
@@ -313,7 +323,13 @@ export function createConversationRuntime({
       }
 
       return exclusive(id, async () => {
-        const { session } = await startAgent(conversation, tools, '');
+        let suggested = false;
+
+        const suggest = createSuggestTool(() => {
+          suggested = true;
+        });
+
+        const { session } = await startAgent(conversation, [...(tools ?? []), suggest], '');
         const manager = session.sessionManager;
         const before = manager.getLeafId();
         const sourcePlatforms = 'platform' in trigger ? [trigger.platform] : platforms();
@@ -345,11 +361,7 @@ export function createConversationRuntime({
             throw new ORPCError('BAD_GATEWAY', { message: '模型未完成这条提醒' });
           }
 
-          const text = reply.content
-            .flatMap(part => (part.type === 'text' ? [part.text] : []))
-            .join('');
-
-          delivered = !/^\s*SKIP\s*$/i.test(text);
+          delivered = suggested || hasReplyText(reply);
           // 模型完成判断（包括 SKIP）后才确认消费；失败回退分支时保留游标供重试。
           fresh?.commit();
 

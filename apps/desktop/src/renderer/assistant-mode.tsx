@@ -28,7 +28,6 @@ export function AssistantReminders({ conversationId }: { conversationId: string 
 
   return (
     <SuggestionList
-      conversationId={conversationId}
       cards={cards}
       className="grid max-h-[40%] shrink-0 gap-1.5 overflow-y-auto px-3 pb-2"
     />

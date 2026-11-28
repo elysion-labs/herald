@@ -5,3 +5,5 @@ export type { AssistantEvent, AssistantHost, AssistantMessage } from './engine.t
 export { reminderPrompt } from './prompt.ts';
 
 export * from './settings.ts';
+
+export * from './suggestion.ts';

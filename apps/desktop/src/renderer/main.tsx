@@ -1,4 +1,5 @@
 import type { LivePlatform } from '@herald/live';
+import { parseSuggestion, suggestToolName } from '@herald/live-assistant/suggestion';
 import {
   QueryClient,
   QueryClientProvider,
@@ -87,7 +88,7 @@ import type { LiveReminder } from './reminders.tsx';
 import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
-import { SuggestionPanel } from './suggestion-panel.tsx';
+import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -724,20 +725,32 @@ function UserTurn({
   );
 }
 
-type AssistantSegment = { kind: 'trace'; traces: ChatTrace[] } | { kind: 'text'; text: string };
+type AssistantSegment =
+  | { kind: 'trace'; traces: ChatTrace[] }
+  | { kind: 'suggestion'; inputs: string[] }
+  | { kind: 'text'; text: string };
 
-/** 一轮回复可能跨多条 assistant 消息，连续的思考和工具调用合成一组，正文按原顺序穿插。 */
+/**
+ * 一轮回复可能跨多条 assistant 消息，连续的思考和工具调用合成一组，正文按原顺序穿插；
+ * 给主播的建议（suggest）单独渲染成话术列表，不收进过程里。
+ */
 function assistantSegments(turns: readonly ChatTurnData[]) {
   const segments: AssistantSegment[] = [];
 
   for (const turn of turns) {
-    const last = segments.at(-1);
+    for (const trace of turn.traces) {
+      const last = segments.at(-1);
 
-    if (turn.traces.length > 0) {
-      if (last?.kind === 'trace') {
-        last.traces.push(...turn.traces);
+      if (trace.kind === 'tool' && trace.name === suggestToolName) {
+        if (last?.kind === 'suggestion') {
+          last.inputs.push(trace.input);
+        } else {
+          segments.push({ kind: 'suggestion', inputs: [trace.input] });
+        }
+      } else if (last?.kind === 'trace') {
+        last.traces.push(trace);
       } else {
-        segments.push({ kind: 'trace', traces: [...turn.traces] });
+        segments.push({ kind: 'trace', traces: [trace] });
       }
     }
 
@@ -747,6 +760,16 @@ function assistantSegments(turns: readonly ChatTurnData[]) {
   }
 
   return segments;
+}
+
+function SuggestionSegment({ inputs }: { inputs: string[] }) {
+  const suggestion = parseSuggestion(inputs);
+
+  return suggestion ? (
+    <div className="suggestion-card">
+      <SuggestionLines suggestion={suggestion} />
+    </div>
+  ) : null;
 }
 
 function AssistantTurn({
@@ -764,11 +787,15 @@ function AssistantTurn({
         {segments.map((segment, index) => {
           const live = streaming && index === segments.length - 1;
 
-          return segment.kind === 'trace' ? (
-            <TraceGroup key={index} traces={segment.traces} live={live} />
-          ) : (
-            <ChatMarkdown key={index} content={segment.text} streaming={live} />
-          );
+          if (segment.kind === 'trace') {
+            return <TraceGroup key={index} traces={segment.traces} live={live} />;
+          }
+
+          if (segment.kind === 'suggestion') {
+            return <SuggestionSegment key={index} inputs={segment.inputs} />;
+          }
+
+          return <ChatMarkdown key={index} content={segment.text} streaming={live} />;
         })}
       </MessageContent>
     </Message>

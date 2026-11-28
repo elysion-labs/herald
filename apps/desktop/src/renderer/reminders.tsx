@@ -1,5 +1,7 @@
 import { describeTrigger, reminderPlatform } from '@herald/live-assistant/settings';
 import type { ReminderTrigger } from '@herald/live-assistant/settings';
+import { parseSuggestion, suggestToolName } from '@herald/live-assistant/suggestion';
+import type { Suggestion } from '@herald/live-assistant/suggestion';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import BellRing from 'kubai-icons-react/icons/bell-ring';
@@ -21,6 +23,7 @@ type AssistantEvent =
     : never;
 
 type ReminderTurns = Extract<AssistantEvent, { phase: 'update' }>['turns'];
+type ReminderTrace = ReminderTurns[number]['traces'][number];
 type ReminderFailure = Extract<AssistantEvent, { phase: 'done'; error: string }>;
 
 export interface LiveReminder {
@@ -38,8 +41,14 @@ export interface ReminderCard {
   text: string;
   done: boolean;
   createdAt: number;
+  /** suggest 工具提交的结构化建议；模型没有调用时只有正文。 */
+  suggestion?: Suggestion;
   verdict?: ReminderVerdict;
+  /** 采纳的是第几条话术。 */
+  adopted?: number;
 }
+
+const keepResolved = 20;
 
 const ReminderContext = createContext<{
   reminder?: LiveReminder;
@@ -47,7 +56,7 @@ const ReminderContext = createContext<{
   cards: ReminderCard[];
   /** 提醒订阅是否在线；断连期间正在重连。 */
   connected: boolean;
-  resolveCard: (key: number, verdict: ReminderVerdict) => void;
+  resolveCard: (key: number, verdict: ReminderVerdict, adopted?: number) => void;
   dismissFailure: () => void;
 }>({ cards: [], connected: true, resolveCard: () => undefined, dismissFailure: () => undefined });
 
@@ -63,6 +72,17 @@ const triggerLabels: Record<ReminderTrigger['kind'], string> = {
   welcome: '新观众',
   heat: '热度变化',
 };
+
+/** 从这一轮的工具调用里取出 suggest 的参数。 */
+export function suggestionOf(turns: readonly { traces: readonly ReminderTrace[] }[]) {
+  return parseSuggestion(
+    turns.flatMap(turn =>
+      turn.traces.flatMap(trace =>
+        trace.kind === 'tool' && trace.name === suggestToolName ? [trace.input] : [],
+      ),
+    ),
+  );
+}
 
 export function reminderLabel(trigger: ReminderTrigger) {
   return trigger.kind === 'entry' && trigger.viewers.length > 1
@@ -107,11 +127,16 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
               createdAt: Date.now(),
             };
 
+            // 卡片跨会话保留（下播归档后仍能回看），只裁掉较早的已处理卡片。
             setCards(current => {
-              const sameSession = current.filter(item => item.conversationId === conversationId);
-              const resolved = sameSession.filter(item => item.verdict).slice(-2);
+              const kept = new Set(
+                current
+                  .filter(item => item.verdict)
+                  .slice(-keepResolved)
+                  .map(item => item.key),
+              );
 
-              return [...resolved, ...sameSession.filter(item => !item.verdict), card];
+              return [...current.filter(item => !item.verdict || kept.has(item.key)), card];
             });
           } else if (event.phase === 'update') {
             setReminder(current =>
@@ -186,9 +211,9 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
         failure,
         cards,
         connected,
-        resolveCard: (key, verdict) =>
+        resolveCard: (key, verdict, adopted) =>
           setCards(current =>
-            current.map(card => (card.key === key ? { ...card, verdict } : card)),
+            current.map(card => (card.key === key ? { ...card, verdict, adopted } : card)),
           ),
         dismissFailure: () => setFailure(undefined),
       }}
@@ -206,6 +231,11 @@ export function useReminderCards(conversationId?: string) {
   const { cards, resolveCard } = useContext(ReminderContext);
 
   return { cards: cards.filter(card => card.conversationId === conversationId), resolveCard };
+}
+
+/** 工作区内所有会话的建议卡片，直播建议栏用它跨场次显示。 */
+export function useWorkspaceReminderCards() {
+  return useContext(ReminderContext).cards;
 }
 
 export function useLiveReminder(conversationId: string) {
