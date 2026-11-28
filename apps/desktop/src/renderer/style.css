@@ -458,7 +458,8 @@ a:focus-visible {
 .browser-float-area {
   position: absolute;
   z-index: 5;
-  inset: max(114px, var(--conversation-float-top, 0px)) 14px
+  /* 顶部只留出浮窗标题栏（悬停时出现在浮窗上方）的高度。 */
+  inset: max(44px, var(--conversation-float-top, 0px)) 14px
     var(--conversation-composer-clearance, 14px);
   pointer-events: none;
 }
@@ -467,8 +468,21 @@ a:focus-visible {
   pointer-events: auto;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  /* 原生网页视图自带 9px 圆角，角落露出的底色和标题栏一致，接缝处才不会有缺口。 */
+  background: var(--chrome);
   box-shadow: 0 6px 24px #0003;
+  /* 标题栏淡出（延迟 180ms + 140ms）之后再恢复顶部圆角。 */
+  transition: border-radius 0s linear 320ms;
+}
+.browser-float[data-mode='pip']:is(
+    :hover,
+    :has(:focus-visible),
+    [data-pointer-inside='true'],
+    [data-moving='true']
+  ) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  transition-delay: 0ms;
 }
 .browser-float[data-mode='capsule'] {
   border-radius: 999px;
