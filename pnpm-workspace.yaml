@@ -50,3 +50,13 @@ minimumReleaseAgeExclude:
   - vite-plus@1.8.0
   - '@elysionjs/dylive-ws@0.1.1'
   - '@elysionjs/blive-ws@0.2.0'
+permissions:
+  '@herald/skill-tool':
+    skills: false
+  '@tanstack/react-router':
+    skills: [migrate-from-react-router, react-router, router-query]
+  '@tobilu/qmd':
+    skills: [qmd, release]
+skills:
+  dirs:
+    - .agents/skills
