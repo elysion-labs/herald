@@ -5,9 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 
 import { platformLabels } from '../shared/platforms.ts';
-import { AssistantReminders } from './assistant-mode.tsx';
 import { RoomIndicators, shortPlatformLabels, useRooms } from './live-status.tsx';
-import { useReminderConnection } from './reminders.tsx';
 import { rpc } from './rpc.ts';
 import { keepSubscribed } from './subscription.ts';
 import { useWorkspace } from './workspace-context.ts';
@@ -58,12 +56,11 @@ function useDanmaku(bindingKey: string) {
   };
 }
 
-/** 助手会话里位于聊天与浏览器之间的实时弹幕栏，顶部是最新的提醒。 */
-export function DanmakuPanel({ conversationId }: { conversationId: string }) {
+/** 直播页最右侧的实时弹幕栏。 */
+export function DanmakuPanel() {
   const { data: rooms, isPending, isError } = useRooms();
   const bindingKey = rooms?.map(room => `${room.platform}:${room.roomId}`).join(',') ?? '';
   const { messages, disconnected } = useDanmaku(bindingKey);
-  const remindersDisconnected = !useReminderConnection();
   const list = useRef<HTMLOListElement>(null);
   const [following, setFollowing] = useState(true);
   const showPlatform = (rooms?.length ?? 0) > 1;
@@ -84,8 +81,7 @@ export function DanmakuPanel({ conversationId }: { conversationId: string }) {
           {Boolean(rooms?.length) && <RoomIndicators rooms={rooms} compact />}
         </div>
       </header>
-      <ConnectionNotice danmaku={disconnected} reminders={remindersDisconnected} />
-      <AssistantReminders conversationId={conversationId} />
+      <ConnectionNotice disconnected={disconnected} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {messages.length === 0 ? (
           <p className="text-muted-foreground grid flex-1 place-items-center px-6 py-10 text-center text-xs">
@@ -141,16 +137,14 @@ export function DanmakuPanel({ conversationId }: { conversationId: string }) {
 }
 
 /** 订阅断开后提示正在重连，避免把停住的列表误认为没人发言。 */
-function ConnectionNotice({ danmaku, reminders }: { danmaku: boolean; reminders: boolean }) {
-  if (!danmaku && !reminders) {
+function ConnectionNotice({ disconnected }: { disconnected: boolean }) {
+  if (!disconnected) {
     return null;
   }
 
-  const lost = [danmaku && '弹幕', reminders && '提醒'].filter(Boolean).join('和');
-
   return (
     <p role="status" className="text-muted-foreground border-b px-3.5 py-2 text-xs">
-      {lost}连接已中断，正在重连…
+      弹幕连接已中断，正在重连…
     </p>
   );
 }

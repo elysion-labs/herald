@@ -23,20 +23,18 @@ import Lightbulb from 'kubai-icons-react/icons/lightbulb';
 import Messages from 'kubai-icons-react/icons/messages';
 import SkillsIcon from 'kubai-icons-react/icons/sparkles';
 import Tv from 'kubai-icons-react/icons/tv';
+import { ArrowLeft, ArrowRight, LoaderCircle, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  CircleCheck,
-  CircleX,
-  LoaderCircle,
-  PanelLeft,
-  PanelRight,
-  Plus,
-  Terminal,
-  X,
-} from 'lucide-react';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+  Activity,
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createRoot } from 'react-dom/client';
+import { usePanelRef } from 'react-resizable-panels';
 
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
@@ -58,15 +56,7 @@ import {
   MessageScrollerViewport,
 } from '@/components/ui/message-scroller';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from '@/components/ui/trace';
+import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 
 import { attachmentPattern } from '../shared/attachments.ts';
 import { AssistantReminders, LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
@@ -76,6 +66,8 @@ import { AttachmentChip, ChatComposer } from './chat-composer.tsx';
 import type { ComposerMessage } from './chat-composer.tsx';
 import { ChatMarkdown } from './chat-markdown.tsx';
 import { chatModelKey } from './chat-model-controls.tsx';
+import { TraceGroup } from './chat-trace.tsx';
+import type { ChatTrace } from './chat-trace.tsx';
 import { usageKey } from './context-usage.tsx';
 import { DanmakuPanel } from './danmaku-panel.tsx';
 import { kubaiMixed } from './kubai-colors.ts';
@@ -95,6 +87,7 @@ import type { LiveReminder } from './reminders.tsx';
 import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
+import { SuggestionPanel } from './suggestion-panel.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -205,6 +198,10 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
         <div className="desktop-body">
           <NavigationRail switcher={switcher} current={tab} />
           <div className="stage" data-list={hasList && listOpen}>
+            {/* 直播页常驻：切走时只隐藏，回来不用重新渲染整段直播会话和弹幕。 */}
+            <Activity mode={tab === '/live' ? 'visible' : 'hidden'}>
+              <LivePage />
+            </Activity>
             <Outlet />
             <div className="workspace-browser-layer">
               <BrowserPane
@@ -349,8 +346,62 @@ function ConversationTitle({ tab }: { tab: DesktopTab }) {
   );
 }
 
+/** 弹幕栏用可折叠面板开合，开合那一刻给面板宽度加上过渡，拖动时不受影响。 */
+function useAnimatedCollapse(open: boolean, setOpen: (open: boolean) => void) {
+  const panel = usePanelRef();
+  const [animating, setAnimating] = useState(false);
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    const handle = panel.current;
+
+    if (!handle) {
+      return;
+    }
+
+    // 首次挂载直接到位，不播放动画。
+    if (!mounted.current) {
+      mounted.current = true;
+
+      if (!open) {
+        handle.collapse();
+      }
+
+      return;
+    }
+
+    if (open === !handle.isCollapsed()) {
+      return;
+    }
+
+    setAnimating(true);
+    // 先让过渡样式生效，再改变宽度。
+    const frame = requestAnimationFrame(() => (open ? handle.expand() : handle.collapse()));
+    const timer = setTimeout(() => setAnimating(false), 260);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [open, panel]);
+
+  return {
+    panel,
+    animating,
+    // 拖到最窄折叠或拖开时同步开关状态。
+    onResize: () => {
+      const handle = panel.current;
+
+      if (handle && !animating && handle.isCollapsed() === open) {
+        setOpen(!open);
+      }
+    },
+  };
+}
+
 function LivePage() {
-  const { danmakuOpen } = useContext(shellContext);
+  const { danmakuOpen, setDanmakuOpen } = useContext(shellContext);
+  const danmaku = useAnimatedCollapse(danmakuOpen, setDanmakuOpen);
   const query = useConversations();
   const conversation = query.data?.find(item => item.mode === 'assistant');
 
@@ -366,18 +417,37 @@ function LivePage() {
 
   return (
     <div className="route-content live-page">
-      <ResizablePanelGroup className="h-full" orientation="horizontal" id="herald-live">
+      <ResizablePanelGroup
+        className="h-full"
+        data-animating={danmaku.animating || undefined}
+        orientation="horizontal"
+        id="herald-live"
+      >
         <ResizablePanel id="conversation" minSize="300px">
           <ConversationBody conversation={conversation} showDanmakuToggle />
         </ResizablePanel>
-        {danmakuOpen && (
-          <>
-            <ResizableHandle className="workbench-divider" aria-label="调整实时弹幕宽度" />
-            <ResizablePanel id="danmaku" defaultSize="260px" minSize="220px" maxSize="40%">
-              <DanmakuPanel key={conversation.id} conversationId={conversation.id} />
-            </ResizablePanel>
-          </>
-        )}
+        <ResizableHandle className="workbench-divider" aria-label="调整直播建议宽度" />
+        <ResizablePanel id="suggestions" defaultSize="320px" minSize="260px" maxSize="40%">
+          <SuggestionPanel conversationId={conversation.id} />
+        </ResizablePanel>
+        <ResizableHandle
+          className="workbench-divider"
+          data-collapsed={!danmakuOpen || undefined}
+          aria-label="调整实时弹幕宽度"
+        />
+        <ResizablePanel
+          id="danmaku"
+          panelRef={danmaku.panel}
+          defaultSize="260px"
+          minSize="220px"
+          maxSize="30%"
+          collapsible
+          collapsedSize={0}
+          style={{ overflow: 'hidden' }}
+          onResize={danmaku.onResize}
+        >
+          <DanmakuPanel key={conversation.id} />
+        </ResizablePanel>
       </ResizablePanelGroup>
     </div>
   );
@@ -631,88 +701,124 @@ function UserText({ text, images, files }: { text: string; images: string[]; fil
   );
 }
 
-function ChatTurn({
-  role,
+type ChatTurnData = Pick<
+  Awaited<ReturnType<typeof rpc.conversations.history>>[number],
+  'text' | 'traces'
+>;
+
+function UserTurn({
   text,
-  traces = [],
-  streaming = false,
   images = [],
   files = [],
 }: {
-  role: 'user' | 'assistant';
   text: string;
-  streaming?: boolean;
   images?: string[];
   files?: string[];
-  traces?: Awaited<ReturnType<typeof rpc.conversations.history>>[number]['traces'];
 }) {
-  const person = role === 'user';
-
   return (
-    <Message className="mx-auto w-full max-w-3xl px-6 pb-6" align={person ? 'end' : 'start'}>
+    <Message className="mx-auto w-full max-w-3xl px-6 pb-6" align="end">
       <MessageContent>
-        {traces.length > 0 && (
-          <Trace>
-            {traces.map((trace, index) => (
-              <TraceCollapsible key={index}>
-                <TraceCollapsibleTrigger>
-                  <TraceLine>
-                    <TraceIcon>
-                      <TraceKindIcon trace={trace} />
-                    </TraceIcon>
-                    <TraceTitle>{trace.kind === 'thinking' ? '思考' : trace.name}</TraceTitle>
-                  </TraceLine>
-                </TraceCollapsibleTrigger>
-                <TraceCollapsibleContent className="whitespace-pre-wrap">
-                  {trace.kind === 'thinking' ? trace.text : trace.input}
-                </TraceCollapsibleContent>
-              </TraceCollapsible>
-            ))}
-          </Trace>
-        )}
-        {person && <UserText text={text} images={images} files={files} />}
-        {text && !person && <ChatMarkdown content={text} streaming={streaming} />}
+        <UserText text={text} images={images} files={files} />
       </MessageContent>
     </Message>
   );
 }
 
-type ChatTrace = Awaited<ReturnType<typeof rpc.conversations.history>>[number]['traces'][number];
+type AssistantSegment = { kind: 'trace'; traces: ChatTrace[] } | { kind: 'text'; text: string };
 
-function TraceKindIcon({ trace }: { trace: ChatTrace }) {
-  if (trace.kind === 'thinking') {
-    return <CircleCheck />;
+/** 一轮回复可能跨多条 assistant 消息，连续的思考和工具调用合成一组，正文按原顺序穿插。 */
+function assistantSegments(turns: readonly ChatTurnData[]) {
+  const segments: AssistantSegment[] = [];
+
+  for (const turn of turns) {
+    const last = segments.at(-1);
+
+    if (turn.traces.length > 0) {
+      if (last?.kind === 'trace') {
+        last.traces.push(...turn.traces);
+      } else {
+        segments.push({ kind: 'trace', traces: [...turn.traces] });
+      }
+    }
+
+    if (turn.text) {
+      segments.push({ kind: 'text', text: turn.text });
+    }
   }
 
-  if (trace.failed) {
-    return <CircleX />;
-  }
+  return segments;
+}
 
-  return <Terminal />;
+function AssistantTurn({
+  turns,
+  streaming = false,
+}: {
+  turns: readonly ChatTurnData[];
+  streaming?: boolean;
+}) {
+  const segments = assistantSegments(turns);
+
+  return (
+    <Message className="mx-auto w-full max-w-3xl px-6 pb-6" align="start">
+      <MessageContent>
+        {segments.map((segment, index) => {
+          const live = streaming && index === segments.length - 1;
+
+          return segment.kind === 'trace' ? (
+            <TraceGroup key={index} traces={segment.traces} live={live} />
+          ) : (
+            <ChatMarkdown key={index} content={segment.text} streaming={live} />
+          );
+        })}
+      </MessageContent>
+    </Message>
+  );
 }
 
 type HistoryMessage = Awaited<ReturnType<typeof rpc.conversations.history>>[number];
 
-function HistoryItem({ message }: { message: HistoryMessage }) {
+type HistoryEntry =
+  | { kind: 'message'; message: HistoryMessage }
+  | { kind: 'assistant'; id: string; turns: HistoryMessage[] };
+
+/** 连续的 assistant 消息属于同一轮回复，合并后一起显示。 */
+function groupHistory(messages: readonly HistoryMessage[]) {
+  const entries: HistoryEntry[] = [];
+
+  for (const message of messages) {
+    const last = entries.at(-1);
+
+    if (message.role !== 'assistant') {
+      entries.push({ kind: 'message', message });
+    } else if (last?.kind === 'assistant') {
+      last.turns.push(message);
+    } else {
+      entries.push({ kind: 'assistant', id: message.id, turns: [message] });
+    }
+  }
+
+  return entries;
+}
+
+function HistoryItem({ entry }: { entry: HistoryEntry }) {
+  if (entry.kind === 'assistant') {
+    return <AssistantTurn turns={entry.turns} />;
+  }
+
+  const { message } = entry;
+
   if (message.role === 'reminder') {
     return message.trigger ? <ReminderItem trigger={message.trigger} /> : null;
   }
 
-  return <ChatTurn {...message} role={message.role} />;
+  return <UserTurn text={message.text} images={message.images} />;
 }
 
 function LiveReminderItem({ reminder }: { reminder: LiveReminder }) {
   return (
     <>
       <ReminderItem trigger={reminder.trigger} live={reminder.turns.length === 0} />
-      {reminder.turns.map((turn, index) => (
-        <ChatTurn
-          key={index}
-          role="assistant"
-          {...turn}
-          streaming={index === reminder.turns.length - 1}
-        />
-      ))}
+      {reminder.turns.length > 0 && <AssistantTurn turns={reminder.turns} streaming />}
     </>
   );
 }
@@ -721,8 +827,7 @@ function PendingTurn({ message }: { message?: ComposerMessage }) {
   const attachments = message?.attachments ?? [];
 
   return (
-    <ChatTurn
-      role="user"
+    <UserTurn
       text={message?.text ?? ''}
       images={attachments.flatMap(file =>
         file.mimeType.startsWith('image/') ? [`data:${file.mimeType};base64,${file.data}`] : [],
@@ -758,15 +863,19 @@ function ChatTranscript({
                 {error}
               </p>
             )}
-            {messages?.map(message => (
-              <MessageScrollerItem
-                key={message.id}
-                messageId={message.id}
-                scrollAnchor={message.role === 'user'}
-              >
-                <HistoryItem message={message} />
-              </MessageScrollerItem>
-            ))}
+            {groupHistory(messages ?? []).map(entry => {
+              const id = entry.kind === 'assistant' ? entry.id : entry.message.id;
+
+              return (
+                <MessageScrollerItem
+                  key={id}
+                  messageId={id}
+                  scrollAnchor={entry.kind === 'message' && entry.message.role === 'user'}
+                >
+                  <HistoryItem entry={entry} />
+                </MessageScrollerItem>
+              );
+            })}
             {reminder && (
               <MessageScrollerItem messageId="reminder">
                 <LiveReminderItem reminder={reminder} />
@@ -787,12 +896,11 @@ function ChatTranscript({
                 )}
               </MessageScrollerItem>
             )}
-            {isSending &&
-              replies.map((reply, index) => (
-                <MessageScrollerItem messageId={`reply-${index}`} key={index}>
-                  <ChatTurn role="assistant" {...reply} streaming={index === replies.length - 1} />
-                </MessageScrollerItem>
-              ))}
+            {isSending && replies.length > 0 && (
+              <MessageScrollerItem messageId="reply">
+                <AssistantTurn turns={replies} streaming />
+              </MessageScrollerItem>
+            )}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton className="chat-scroll-button" aria-label="滚到最新消息" />
@@ -1010,7 +1118,8 @@ const homeRoute = createRoute({
 const liveRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/live',
-  component: LivePage,
+  // 直播页由 WorkspaceShell 常驻渲染。
+  component: () => null,
 });
 
 const chatLayoutRoute = createRoute({

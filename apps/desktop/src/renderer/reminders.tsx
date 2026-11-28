@@ -37,6 +37,7 @@ export interface ReminderCard {
   trigger: ReminderTrigger;
   text: string;
   done: boolean;
+  createdAt: number;
   verdict?: ReminderVerdict;
 }
 
@@ -62,6 +63,12 @@ const triggerLabels: Record<ReminderTrigger['kind'], string> = {
   welcome: '新观众',
   heat: '热度变化',
 };
+
+export function reminderLabel(trigger: ReminderTrigger) {
+  return trigger.kind === 'entry' && trigger.viewers.length > 1
+    ? '批量进场分析'
+    : triggerLabels[trigger.kind];
+}
 
 /** 按工作区订阅提醒，让下播归档和切换页面时收到的失败仍可见。 */
 export function ReminderProvider({ children }: { children: ReactNode }) {
@@ -90,7 +97,16 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
           if (event.phase === 'start') {
             setReminder({ conversationId, trigger: event.trigger, turns: [] });
             key += 1;
-            const card = { key, conversationId, trigger: event.trigger, text: '', done: false };
+
+            const card = {
+              key,
+              conversationId,
+              trigger: event.trigger,
+              text: '',
+              done: false,
+              createdAt: Date.now(),
+            };
+
             setCards(current => {
               const sameSession = current.filter(item => item.conversationId === conversationId);
               const resolved = sameSession.filter(item => item.verdict).slice(-2);
@@ -261,10 +277,7 @@ export function ReminderItem({
   const platform = reminderPlatform(trigger);
   const summary = describeTrigger(trigger);
 
-  const label =
-    trigger.kind === 'entry' && trigger.viewers.length > 1
-      ? '批量进场分析'
-      : triggerLabels[trigger.kind];
+  const label = reminderLabel(trigger);
 
   return (
     <div className="reminder-item mx-auto flex w-full max-w-3xl items-center gap-2 px-6 pb-3">

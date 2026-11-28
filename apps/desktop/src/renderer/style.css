@@ -903,18 +903,26 @@ a:focus-visible {
 .danmaku-panel {
   display: flex;
   height: 100%;
-  min-width: 0;
+  min-width: 220px;
   flex-direction: column;
   animation: fade-in 200ms ease both;
 }
+/* 点开关折叠弹幕栏时播放宽度过渡；拖动分隔条时没有 data-animating，不受影响。 */
+[data-animating] > [data-panel] {
+  transition: flex-grow 240ms var(--ease-out);
+}
+.workbench-divider[data-collapsed] {
+  visibility: hidden;
+}
+/* 建议栏和弹幕栏共用：固定高度让两栏的分隔线对齐。 */
 .danmaku-header {
   display: flex;
-  min-height: 51px;
+  height: 58px;
   flex-shrink: 0;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 8px 10px 14px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--border);
 }
 .danmaku-header ul {
@@ -928,6 +936,44 @@ a:focus-visible {
   border-radius: 10px;
   background: var(--surface);
   animation: fade-up 220ms var(--ease-out) both;
+}
+.suggestion-panel {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  animation: fade-in 200ms ease both;
+}
+.suggestion-list {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent) transparent;
+  overscroll-behavior: contain;
+}
+.suggestion-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  animation: fade-up 220ms var(--ease-out) both;
+}
+/* 待处理的建议用更亮的边框突出，已处理的退到背景里。 */
+.suggestion-card[data-state='ready'] {
+  border-color: color-mix(in srgb, var(--foreground) 18%, var(--border));
+}
+.suggestion-card[data-state='resolved'] {
+  gap: 0;
+  padding-block: 8px;
+  background: transparent;
+}
+.suggestion-card[data-state='resolved'] .suggestion-body {
+  padding-top: 8px;
+  opacity: 0.7;
+}
+.suggestion-body .chat-markdown {
+  font-size: 13px;
+  line-height: 1.6;
 }
 .danmaku-list {
   scrollbar-width: thin;
