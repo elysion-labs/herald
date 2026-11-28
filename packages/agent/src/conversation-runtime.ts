@@ -37,7 +37,8 @@ interface ConversationRuntimeOptions {
   danmaku: DanmakuStore;
   platforms: () => readonly LivePlatform[];
   room: (platform: LivePlatform) => { roomId: string; url: string } | undefined;
-  takeDanmaku: (id: string) => { count: number; text: string } | undefined;
+  /** 读取游标之后的新弹幕；commit 确认已处理后才推进游标。 */
+  readDanmaku: (id: string) => { count: number; text: string; commit(): void } | undefined;
   rename: (title: string, id: string) => void;
 }
 
@@ -69,7 +70,7 @@ export function createConversationRuntime({
   danmaku,
   platforms,
   room: boundRoom,
-  takeDanmaku,
+  readDanmaku,
   rename,
 }: ConversationRuntimeOptions) {
   const running = new Set<string>();
@@ -260,7 +261,7 @@ export function createConversationRuntime({
         const unsubscribe = subscribeToReplies(session, publish);
 
         try {
-          const fresh = takeDanmaku(id);
+          const fresh = readDanmaku(id);
 
           if (fresh?.count) {
             await session.sendCustomMessage(
@@ -272,6 +273,9 @@ export function createConversationRuntime({
               { deliverAs: 'nextTurn' },
             );
           }
+
+          // 聊天不回退分支，弹幕写入会话后即视为已消费。
+          fresh?.commit();
 
           await session.prompt(await expandSkills(prepared.text), {
             images: prepared.images.length ? prepared.images : undefined,
@@ -315,6 +319,7 @@ export function createConversationRuntime({
         const sourcePlatforms = 'platform' in trigger ? [trigger.platform] : platforms();
         const unsubscribe = subscribeToReplies(session, publish);
 
+        const fresh = readDanmaku(id);
         let delivered = false;
 
         try {
@@ -324,7 +329,7 @@ export function createConversationRuntime({
               display: true,
               content: reminderPrompt(
                 trigger,
-                takeDanmaku(id)?.text ?? '[]',
+                fresh?.text ?? '[]',
                 supports(sourcePlatforms, 'viewerProfile'),
               ),
               details: trigger,
@@ -345,6 +350,8 @@ export function createConversationRuntime({
             .join('');
 
           delivered = !/^\s*SKIP\s*$/i.test(text);
+          // 模型完成判断（包括 SKIP）后才确认消费；失败回退分支时保留游标供重试。
+          fresh?.commit();
 
           return { delivered };
         } finally {

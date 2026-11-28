@@ -101,6 +101,10 @@ export function ChatComposer({
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [problem, setProblem] = useState<string>();
   const typingReported = useRef(0);
+  /** 从编码附件到发送结束都锁定本次提交，避免编辑丢失或重复提交。 */
+  const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const frozen = busy || submitting;
 
   /** 助手会话里主播正在输入时，告诉调度器先暂存非紧急提醒（最多每 3 秒一次）。 */
   function reportTyping() {
@@ -112,7 +116,7 @@ export function ChatComposer({
     }
   }
 
-  const canSend = Boolean(text.trim() || drafts.length) && !locked;
+  const canSend = Boolean(text.trim() || drafts.length) && !locked && !submitting;
   const popupSide = centered ? 'bottom' : 'top';
 
   const latest = useRef(drafts);
@@ -165,39 +169,46 @@ export function ChatComposer({
   }
 
   async function submit() {
-    if (!canSend) {
+    // ref 同步生效，连续按下 Enter 时第二次提交在状态更新前就会被拦下。
+    if (!canSend || submitLock.current) {
       return;
     }
 
+    submitLock.current = true;
+    setSubmitting(true);
     setProblem(undefined);
 
-    const attachments = await Promise.all(drafts.map(draft => encode(draft.file))).catch(() => {
-      setProblem('读取附件失败，请移除附件后重新添加。');
-    });
-
-    if (!attachments) {
-      return;
-    }
-
     try {
+      const attachments = await Promise.all(drafts.map(draft => encode(draft.file))).catch(() => {
+        setProblem('读取附件失败，请移除附件后重新添加。');
+      });
+
+      if (!attachments) {
+        return;
+      }
+
+      // 提交期间输入框只读，清空的正是刚发送的这份草稿。
       await onSend({ text: text.trim(), attachments });
       setText('');
       drafts.forEach(release);
       setDrafts([]);
     } catch {
       // 错误由调用方展示，保留草稿方便重试。
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
     }
   }
 
   function paste(event: ClipboardEvent) {
-    if (event.clipboardData.files.length) {
+    if (event.clipboardData.files.length && !frozen) {
       event.preventDefault();
       add(event.clipboardData.files);
     }
   }
 
   function drop(event: DragEvent) {
-    if (event.dataTransfer.files.length && !busy) {
+    if (event.dataTransfer.files.length && !frozen) {
       event.preventDefault();
       add(event.dataTransfer.files);
     }
@@ -229,7 +240,7 @@ export function ChatComposer({
                 key={draft.id}
                 name={draft.file.name}
                 preview={draft.preview}
-                onRemove={busy ? undefined : () => remove(draft.id)}
+                onRemove={frozen ? undefined : () => remove(draft.id)}
               />
             ))}
           </InputGroupAddon>
@@ -240,7 +251,7 @@ export function ChatComposer({
           aria-label="消息"
           placeholder="给 Herald 发消息…"
           value={text}
-          readOnly={busy}
+          readOnly={frozen}
           onChange={event => {
             setText(event.target.value);
             reportTyping();
@@ -261,7 +272,7 @@ export function ChatComposer({
             className="rounded-full"
             aria-label="添加附件"
             title="添加图片或文本文件"
-            disabled={busy}
+            disabled={frozen}
             onClick={() => picker.current?.click()}
           >
             <Plus />
@@ -271,6 +282,7 @@ export function ChatComposer({
             type="file"
             multiple
             hidden
+            disabled={frozen}
             onChange={event => {
               add(event.target.files ?? []);
               event.target.value = '';
@@ -278,12 +290,12 @@ export function ChatComposer({
           />
           <QuickPrompts
             conversation={conversation}
-            disabled={locked}
+            disabled={locked || submitting}
             side={popupSide}
             onProblem={setProblem}
             onSend={message => onSend({ text: message, attachments: [] })}
           />
-          <ChatModelControls id={id} disabled={busy} side={popupSide} />
+          <ChatModelControls id={id} disabled={frozen} side={popupSide} />
           <div className="ml-auto flex items-center gap-1">
             <ContextUsage id={id} side={popupSide} />
             <InputGroupButton

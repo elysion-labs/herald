@@ -13,28 +13,13 @@ export async function withBrowserTools<T>(
   browser: Browser,
   run: (tools: ReturnType<typeof createBrowserAgentTools>) => Promise<T>,
 ) {
-  const opened = new Set<string>();
-
-  const tools = createBrowserAgentTools({
-    webContents: {
-      ...browser.webContents,
-      async open(url) {
-        const id = await browser.webContents.open(url);
-        opened.add(id);
-
-        return id;
-      },
-    },
-  });
+  // 每次运行持有独立的默认标签页，并行会话不会读写彼此打开的网页。
+  const view = browser.agent();
 
   try {
-    return await run(tools);
+    return await run(createBrowserAgentTools({ webContents: view.webContents }));
   } finally {
-    for (const id of browser.agentTabs()) {
-      if (opened.has(id)) {
-        browser.close(id);
-      }
-    }
+    view.release();
   }
 }
 
@@ -50,11 +35,7 @@ export function createWorkspaceAssistant(workspace: Workspace, browser: Browser)
     remind: (id, trigger, publish: (turns: ReplyTurns) => void) =>
       withBrowserTools(browser, tools => workspace.remind(id, trigger, tools, publish)),
     settings: workspace.getAssistantSettings,
-    viewerFacts: (platform, viewerId) =>
-      workspace.memory
-        .list(platform)
-        .filter(record => record.viewerId === viewerId)
-        .map(record => record.fact),
+    viewerFacts: (platform, viewerId) => workspace.memory.viewerFacts(platform, viewerId),
     roomConnected: () =>
       workspace.rooms
         .boundPlatforms()

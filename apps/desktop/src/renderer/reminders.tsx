@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { usageKey } from './context-usage.tsx';
 import { PlatformIcon } from './platform-icon.tsx';
 import { rpc } from './rpc.ts';
+import { keepSubscribed } from './subscription.ts';
 import { conversationsKey, useWorkspace, workspaceKey } from './workspace-context.ts';
 
 type AssistantEvent =
@@ -43,9 +44,11 @@ const ReminderContext = createContext<{
   reminder?: LiveReminder;
   failure?: ReminderFailure;
   cards: ReminderCard[];
+  /** 提醒订阅是否在线；断连期间正在重连。 */
+  connected: boolean;
   resolveCard: (key: number, verdict: ReminderVerdict) => void;
   dismissFailure: () => void;
-}>({ cards: [], resolveCard: () => undefined, dismissFailure: () => undefined });
+}>({ cards: [], connected: true, resolveCard: () => undefined, dismissFailure: () => undefined });
 
 const triggerLabels: Record<ReminderTrigger['kind'], string> = {
   silence: '冷场提醒',
@@ -67,14 +70,19 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
   const [reminder, setReminder] = useState<LiveReminder>();
   const [failure, setFailure] = useState<ReminderFailure>();
   const [cards, setCards] = useState<ReminderCard[]>([]);
+  const [connected, setConnected] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
+    const { signal } = controller;
     let key = 0;
+    let online = true;
 
-    async function watch() {
-      try {
-        const stream = await rpc.assistant.watch({ workspaceId }, { signal: controller.signal });
+    void keepSubscribed({
+      signal,
+      async run(subscribed) {
+        const stream = await rpc.assistant.watch({ workspaceId }, { signal });
+        subscribed();
 
         for await (const event of stream) {
           const { conversationId } = event;
@@ -123,16 +131,36 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
             );
           }
         }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          console.error('提醒订阅失败', error);
+      },
+      onConnected() {
+        if (!online) {
+          void client.invalidateQueries({ queryKey: workspaceKey(workspaceId) });
         }
-      }
-    }
 
-    void watch();
+        online = true;
+        setConnected(true);
+      },
+      onDisconnected(error) {
+        console.error('提醒订阅失败', error);
 
-    return () => controller.abort();
+        // 重连失败时不重复清理，只在刚断开时处理一次。
+        if (!online) {
+          return;
+        }
+
+        online = false;
+        setConnected(false);
+        // 断连期间进行中的提醒收不到结束事件，清掉未完成的卡片并刷新会话记录。
+        setReminder(undefined);
+        setCards(current => current.filter(card => card.done || card.verdict));
+        void client.invalidateQueries({ queryKey: workspaceKey(workspaceId) });
+      },
+    });
+
+    return () => {
+      controller.abort();
+      setConnected(true);
+    };
   }, [client, workspaceId]);
 
   return (
@@ -141,6 +169,7 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
         reminder,
         failure,
         cards,
+        connected,
         resolveCard: (key, verdict) =>
           setCards(current =>
             current.map(card => (card.key === key ? { ...card, verdict } : card)),
@@ -151,6 +180,10 @@ export function ReminderProvider({ children }: { children: ReactNode }) {
       {children}
     </ReminderContext>
   );
+}
+
+export function useReminderConnection() {
+  return useContext(ReminderContext).connected;
 }
 
 export function useReminderCards(conversationId?: string) {

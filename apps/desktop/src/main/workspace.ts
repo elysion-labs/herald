@@ -13,7 +13,7 @@ import type { Attachment } from '../shared/attachments.ts';
 import type { ChatModelChoice } from '../shared/model-settings.ts';
 import type { openAppSettings } from './app-settings.ts';
 import { prepareConversationInput } from './conversation-input.ts';
-import { takeDanmaku } from './danmaku-cursor.ts';
+import { readDanmaku } from './danmaku-cursor.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 import { openLiveRooms } from './live-rooms.ts';
@@ -54,8 +54,8 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
     danmaku,
     platforms: rooms.boundPlatforms,
     room: platform => rooms.status(platform) ?? undefined,
-    takeDanmaku: conversationId =>
-      takeDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
+    readDanmaku: conversationId =>
+      readDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
   });
 
   function getAssistantSettings() {

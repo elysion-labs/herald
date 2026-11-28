@@ -24,7 +24,7 @@ function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
   const registry = openWorkspaces(directory);
 
-  const browser = { webContents: {}, agentTabs: () => new Set<string>() } as Parameters<
+  const browser = { agent: () => ({ webContents: {}, release() {} }) } as unknown as Parameters<
     typeof createRouter
   >[1];
 

@@ -14,7 +14,7 @@ import {
 } from './settings.ts';
 
 type HostOverrides = Partial<
-  Pick<AssistantHost<string[]>, 'activeConversation' | 'isRunning' | 'viewerFacts'>
+  Pick<AssistantHost<string[]>, 'activeConversation' | 'isRunning' | 'settings' | 'viewerFacts'>
 >;
 
 function setup(id: string, overrides: HostOverrides = {}) {
@@ -312,4 +312,43 @@ it('旧单人进场记录仍可读取并使用原有摘要', () => {
   expect(trigger).toEqual({ kind: 'entry', viewers: [viewer] });
   expect(describeTrigger(trigger)).toBe('42 进场 · 舰长');
   expect(reminderPlatform(trigger)).toBe('bilibili');
+});
+
+it('熟客提醒被全局冷却拦下时不进入观众冷却', async () => {
+  vi.useFakeTimers();
+
+  const { events, remind } = setup('regular', {
+    viewerFacts: (_platform, viewerId) => (viewerId === '熟客' ? ['喜欢猫'] : []),
+    settings: () => ({
+      ...defaultAssistantSettings,
+      keywords: { enabled: true, words: ['抽奖'] },
+      silence: { enabled: false, seconds: 120 },
+    }),
+  });
+
+  const say = (authorId: string, text: string) =>
+    events.emit('message', {
+      platform: 'bilibili',
+      authorId,
+      authorName: authorId,
+      text,
+      receivedAt: Date.now(),
+    });
+
+  say('路人', '有抽奖吗');
+  await vi.advanceTimersByTimeAsync(1000);
+  say('熟客', '来了');
+  await vi.advanceTimersByTimeAsync(60_000);
+  say('熟客', '又来了');
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(remind.mock.calls.map(([, trigger]) => trigger.kind)).toEqual(['keyword', 'viewer']);
+  const [, viewer] = remind.mock.calls[1];
+  expect(viewer).toMatchObject({ viewerId: '熟客', text: '又来了' });
+
+  // 真正发出后才冷却：全局冷却结束后同一观众再发言不会重复提醒。
+  await vi.advanceTimersByTimeAsync(60_000);
+  say('熟客', '第三次');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(remind).toHaveBeenCalledTimes(2);
 });

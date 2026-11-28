@@ -64,16 +64,61 @@ export function openMemoryLibrary(directory: string) {
     }
   }
 
+  /** 按平台和观众 UID 索引的观众记忆，最新的在前；首次查询该平台时建立，增删时维护。 */
+  const viewerIndex = new Map<Platform, Map<string, Pick<Memory, 'id' | 'fact' | 'createdAt'>[]>>();
+
+  function indexViewers(scope: MemoryScope, records: Memory[]) {
+    if (scope === 'shared') {
+      return;
+    }
+
+    const viewers = new Map<string, Pick<Memory, 'id' | 'fact' | 'createdAt'>[]>();
+
+    for (const { id, viewerId, fact, createdAt } of records) {
+      if (!viewerId) {
+        continue;
+      }
+
+      const entry = { id, fact, createdAt };
+      const entries = viewers.get(viewerId);
+
+      if (entries) {
+        entries.push(entry);
+      } else {
+        viewers.set(viewerId, [entry]);
+      }
+    }
+
+    viewerIndex.set(scope, viewers);
+  }
+
   function list(scope: MemoryScope) {
-    return readdirSync(join(directory, scope))
+    const records = readdirSync(join(directory, scope))
       .filter(name => name.endsWith('.md'))
       .flatMap(name => read(scope, name.slice(0, -3)) ?? [])
       .sort((left, right) => right.createdAt - left.createdAt);
+
+    // 完整扫描时顺便刷新索引，以纳入应用外对目录的改动。
+    indexViewers(scope, records);
+
+    return records;
+  }
+
+  function viewerEntries(platform: Platform) {
+    if (!viewerIndex.has(platform)) {
+      list(platform);
+    }
+
+    return viewerIndex.get(platform)!;
   }
 
   return {
     list,
     read,
+    /** 该观众在此平台的记忆内容，最新的在前；直播消息回调中调用，不扫描目录。 */
+    viewerFacts(platform: Platform, viewerId: string) {
+      return (viewerEntries(platform).get(viewerId) ?? []).map(entry => entry.fact);
+    },
     async dispose() {
       await (await index)?.close();
     },
@@ -130,6 +175,13 @@ export function openMemoryLibrary(directory: string) {
         throw error;
       }
 
+      // save 已经通过 list 建立了该平台的索引，这里只插入新记录。
+      if (scope !== 'shared' && viewerId) {
+        const viewers = viewerEntries(scope);
+        const { id, createdAt } = record;
+        viewers.set(viewerId, [{ id, fact, createdAt }, ...(viewers.get(viewerId) ?? [])]);
+      }
+
       return { ...record, scope, markdown };
     },
     remove(scope: MemoryScope, id: string) {
@@ -137,7 +189,19 @@ export function openMemoryLibrary(directory: string) {
         return;
       }
 
+      const viewerId = scope === 'shared' ? undefined : read(scope, id)?.viewerId;
       rmSync(join(directory, scope, `${id}.md`), { force: true });
+
+      const viewers = scope === 'shared' ? undefined : viewerIndex.get(scope);
+      const entries = viewerId && viewers?.get(viewerId)?.filter(entry => entry.id !== id);
+
+      if (viewerId && viewers && entries) {
+        if (entries.length) {
+          viewers.set(viewerId, entries);
+        } else {
+          viewers.delete(viewerId);
+        }
+      }
     },
     async search(scope: MemoryScope | MemoryScope[], query: string, viewerId?: string) {
       const term = query.trim().toLowerCase();

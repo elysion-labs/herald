@@ -20,6 +20,8 @@ export interface DanmakuMessage {
 
 const flushDelay = 1000;
 const retention = 30 * 24 * 60 * 60 * 1000;
+/** 运行期间删除过期弹幕的最小间隔；查询本身始终按截止时间过滤。 */
+const pruneInterval = 10 * 60 * 1000;
 
 export type StoredDanmaku = typeof schema.danmaku.$inferSelect;
 
@@ -46,10 +48,29 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
   const { danmaku } = schema;
   let buffer: (DanmakuMessage & { workspaceId: string })[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let prunedAt = Number.NEGATIVE_INFINITY;
+
+  /** 保留期截止时刻，早于它的弹幕视为已过期。 */
+  const cutoff = () => Date.now() - retention;
+
+  /** 限频删除过期弹幕，让长时间运行的应用也不超过保留期。 */
+  function prune() {
+    const now = Date.now();
+
+    if (now - prunedAt < pruneInterval) {
+      return;
+    }
+
+    prunedAt = now;
+    db.delete(danmaku)
+      .where(and(eq(danmaku.workspaceId, workspaceId), lt(danmaku.receivedAt, now - retention)))
+      .run();
+  }
 
   function flush() {
     clearTimeout(timer);
     timer = undefined;
+    prune();
 
     if (!buffer.length) {
       return;
@@ -69,12 +90,14 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
 
   function filters({ platform, platforms, since, until, viewer, keyword }: DanmakuQuery) {
     const name = viewer && `%${escapeLike(viewer)}%`;
+    // 两次清理之间仍可能留有过期行，查询时直接排除。
+    const earliest = Math.max(since ?? 0, cutoff());
 
     return and(
       eq(danmaku.workspaceId, workspaceId),
+      gte(danmaku.receivedAt, earliest),
       platform ? eq(danmaku.platform, platform) : undefined,
       platforms ? inArray(danmaku.platform, platforms) : undefined,
-      since === undefined ? undefined : gte(danmaku.receivedAt, since),
       until === undefined ? undefined : lte(danmaku.receivedAt, until),
       name
         ? or(eq(danmaku.authorId, viewer), sql`${danmaku.authorName} LIKE ${name} ESCAPE '\\'`)
@@ -83,10 +106,7 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
     );
   }
 
-  const cutoff = Date.now() - retention;
-  db.delete(danmaku)
-    .where(and(eq(danmaku.workspaceId, workspaceId), lt(danmaku.receivedAt, cutoff)))
-    .run();
+  prune();
 
   return {
     add(message: DanmakuMessage) {
@@ -104,14 +124,17 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
     },
     /** 按 evidence_id 找一条弹幕，用于核验观众记忆的来源。 */
     find(evidenceId: string) {
-      return (
+      prune();
+
+      const found =
         buffer.find(row => row.evidenceId === evidenceId) ??
         db
           .select()
           .from(danmaku)
           .where(and(eq(danmaku.workspaceId, workspaceId), eq(danmaku.evidenceId, evidenceId)))
-          .get()
-      );
+          .get();
+
+      return found && found.receivedAt >= cutoff() ? found : undefined;
     },
     /** 按条件查询，结果按时间正序返回最近的 limit 条。 */
     query(input: DanmakuQuery) {
@@ -128,6 +151,7 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
     },
     hasViewer(platform: LivePlatform, viewerId: string, before: number) {
       flush();
+      const earliest = cutoff();
 
       return (
         db
@@ -138,6 +162,7 @@ export function openDanmakuStore(db: DanmakuDatabase, workspaceId: string) {
               eq(danmaku.workspaceId, workspaceId),
               eq(danmaku.platform, platform),
               eq(danmaku.authorId, viewerId),
+              gte(danmaku.receivedAt, earliest),
               lt(danmaku.receivedAt, before),
             ),
           )

@@ -7,7 +7,9 @@ import { Button } from '@/components/ui/button';
 import { platformLabels } from '../shared/platforms.ts';
 import { AssistantReminders } from './assistant-mode.tsx';
 import { RoomIndicators, shortPlatformLabels, useRooms } from './live-status.tsx';
+import { useReminderConnection } from './reminders.tsx';
 import { rpc } from './rpc.ts';
+import { keepSubscribed } from './subscription.ts';
 import { useWorkspace } from './workspace-context.ts';
 
 type LiveMessages =
@@ -18,39 +20,50 @@ const keep = 200;
 function useDanmaku(bindingKey: string) {
   const { id: workspaceId } = useWorkspace();
   const [snapshot, setSnapshot] = useState<{ key: string; messages: LiveMessages }>();
+  const [disconnected, setDisconnected] = useState<string>();
 
   useEffect(() => {
     const controller = new AbortController();
+    const { signal } = controller;
 
-    async function watch() {
-      try {
-        const stream = await rpc.rooms.watch({ workspaceId }, { signal: controller.signal });
-        let recent: LiveMessages = [];
+    void keepSubscribed({
+      signal,
+      async run(connected) {
+        const stream = await rpc.rooms.watch({ workspaceId }, { signal });
+        connected();
+        // 每次订阅的第一批是服务端快照，用它替换断连前的旧列表。
+        let recent: LiveMessages | undefined;
 
         for await (const batch of stream) {
-          recent = [...recent, ...batch].slice(-keep);
+          recent = recent ? [...recent, ...batch].slice(-keep) : batch.slice(-keep);
           setSnapshot({ key: bindingKey, messages: recent });
         }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          console.error('弹幕订阅失败', error);
-        }
-      }
-    }
+      },
+      onConnected: () => setDisconnected(undefined),
+      onDisconnected(error) {
+        console.error('弹幕订阅失败', error);
+        setDisconnected(bindingKey);
+      },
+    });
 
-    void watch();
-
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setDisconnected(undefined);
+    };
   }, [workspaceId, bindingKey]);
 
-  return snapshot?.key === bindingKey ? snapshot.messages : [];
+  return {
+    messages: snapshot?.key === bindingKey ? snapshot.messages : [],
+    disconnected: disconnected === bindingKey,
+  };
 }
 
 /** 助手会话里位于聊天与浏览器之间的实时弹幕栏，顶部是最新的提醒。 */
 export function DanmakuPanel({ conversationId }: { conversationId: string }) {
   const { data: rooms, isPending, isError } = useRooms();
   const bindingKey = rooms?.map(room => `${room.platform}:${room.roomId}`).join(',') ?? '';
-  const messages = useDanmaku(bindingKey);
+  const { messages, disconnected } = useDanmaku(bindingKey);
+  const remindersDisconnected = !useReminderConnection();
   const list = useRef<HTMLOListElement>(null);
   const [following, setFollowing] = useState(true);
   const showPlatform = (rooms?.length ?? 0) > 1;
@@ -71,6 +84,7 @@ export function DanmakuPanel({ conversationId }: { conversationId: string }) {
           {Boolean(rooms?.length) && <RoomIndicators rooms={rooms} compact />}
         </div>
       </header>
+      <ConnectionNotice danmaku={disconnected} reminders={remindersDisconnected} />
       <AssistantReminders conversationId={conversationId} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {messages.length === 0 ? (
@@ -123,6 +137,21 @@ export function DanmakuPanel({ conversationId }: { conversationId: string }) {
         )}
       </div>
     </aside>
+  );
+}
+
+/** 订阅断开后提示正在重连，避免把停住的列表误认为没人发言。 */
+function ConnectionNotice({ danmaku, reminders }: { danmaku: boolean; reminders: boolean }) {
+  if (!danmaku && !reminders) {
+    return null;
+  }
+
+  const lost = [danmaku && '弹幕', reminders && '提醒'].filter(Boolean).join('和');
+
+  return (
+    <p role="status" className="text-muted-foreground border-b px-3.5 py-2 text-xs">
+      {lost}连接已中断，正在重连…
+    </p>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Settings2, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -207,6 +207,11 @@ const defaultModel = {
 type ModelDraft = CustomModel & { key: string };
 type ProviderFields = Omit<CustomProvider, 'models'>;
 
+/** 模型发现结果归属的服务：供应商 ID、地址和协议任一变化即视为另一个服务。 */
+function serviceKey({ id, baseUrl, api }: ProviderFields) {
+  return JSON.stringify([id, baseUrl, api]);
+}
+
 function CustomProviderForm({
   existing,
   onCreated,
@@ -226,6 +231,8 @@ function CustomProviderForm({
 
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
+  /** 表单当前指向的服务，在事件中同步更新，供迟到的发现响应核对归属。 */
+  const service = useRef(serviceKey(fields));
   const savedKey = Boolean(existing?.hasSavedKey && existing.baseUrl === fields.baseUrl);
   const credentials = { apiKey: apiKey.trim() || undefined, clearKey };
 
@@ -251,8 +258,13 @@ function CustomProviderForm({
   });
 
   const discover = useMutation({
-    mutationFn: () => rpc.models.discover({ ...fields, ...credentials }),
-    onSuccess: found =>
+    mutationFn: (request: ProviderFields) => rpc.models.discover({ ...request, ...credentials }),
+    onSuccess(found, request) {
+      // 请求期间改了服务参数时丢弃旧响应，避免把 A 的模型配给 B。
+      if (serviceKey(request) !== service.current) {
+        return;
+      }
+
       setModels(previous => {
         const byId = new Map(previous.map(item => [item.id, item]));
 
@@ -263,7 +275,8 @@ function CustomProviderForm({
         }
 
         return Array.from(byId.values());
-      }),
+      });
+    },
   });
 
   return (
@@ -281,6 +294,14 @@ function CustomProviderForm({
             if (fields.baseUrl !== value.baseUrl) {
               setApiKey('');
               setClearKey(false);
+            }
+
+            const next = serviceKey(value);
+
+            if (next !== service.current) {
+              service.current = next;
+              // 旧请求仍在进行时允许立即对新服务重新获取，旧响应到达后会被丢弃。
+              discover.reset();
             }
 
             setFields(value);
@@ -320,7 +341,7 @@ function CustomProviderForm({
             variant="ghost"
             size="sm"
             disabled={!fields.id || !URL.canParse(fields.baseUrl) || discover.isPending}
-            onClick={() => discover.mutate()}
+            onClick={() => discover.mutate(fields)}
           >
             {discover.isPending ? '正在获取…' : '获取可用模型'}
           </Button>

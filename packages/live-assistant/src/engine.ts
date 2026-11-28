@@ -154,6 +154,12 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
 
   function startReminder(conversationId: string, trigger: ReminderTrigger, now: number) {
     state.lastTriggerAt = now;
+
+    // 熟客提醒真正开始处理时才进入观众冷却，被全局冷却拦下或被新提醒替换都不计。
+    if (trigger.kind === 'viewer') {
+      state.viewerCooldown.set(`${trigger.platform}:${trigger.viewerId}`, now);
+    }
+
     void deliver(conversationId, trigger);
   }
 
@@ -201,8 +207,6 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     if (!facts.length) {
       return undefined;
     }
-
-    state.viewerCooldown.set(key, Date.now());
 
     return {
       kind: 'viewer',

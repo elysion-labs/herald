@@ -89,8 +89,8 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
 
   const events = new EventEmitter();
   const tabs = new Map<string, WebContentsView>();
-  /** agent 自己打开的标签页，运行结束后由调用方关闭。 */
-  const agentTabs = new Set<string>();
+  /** agent 运行打开的标签页及其所属运行，运行结束后关闭。 */
+  const owners = new Map<string, symbol>();
   const favicons = new Map<string, string>();
   const scales = new WeakMap<WebContentsView, number>();
   let activeId: string | null = null;
@@ -259,7 +259,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     const ids = [...tabs.keys()];
     const index = ids.indexOf(id);
     tabs.delete(id);
-    agentTabs.delete(id);
+    owners.delete(id);
     favicons.delete(id);
 
     if (activeId === id) {
@@ -276,7 +276,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     changed();
   }
 
-  function createTab() {
+  function createTab(owner?: symbol) {
     const id = randomUUID();
 
     const view = new WebContentsView({
@@ -294,6 +294,10 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     window.contentView.addChildView(view);
     tabs.set(id, view);
 
+    if (owner) {
+      owners.set(id, owner);
+    }
+
     const contents = view.webContents;
     contents.on('will-frame-navigate', event => {
       if (event.isMainFrame && !isWebUrl(event.url)) {
@@ -307,7 +311,9 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     });
     contents.setWindowOpenHandler(({ url }) => {
       if (isWebUrl(url)) {
-        void openTab(url).catch(() => undefined);
+        // agent 页面弹出的标签页归属同一次运行，随运行一起清理。
+        const opener = owners.get(id);
+        void (opener ? openOwnedTab(url, opener) : openTab(url)).catch(() => undefined);
       }
 
       return { action: 'deny' };
@@ -351,6 +357,31 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
 
     if (url) {
       await view.webContents.loadURL(url.href);
+    }
+
+    return id;
+  }
+
+  /** 打开归属某次 agent 运行的标签页，导航前即登记归属；导航失败时关闭它。 */
+  async function openOwnedTab(href: string, owner: symbol) {
+    const previous = activeId;
+    const { id, view } = createTab(owner);
+
+    try {
+      await view.webContents.loadURL(href);
+    } catch (error) {
+      // 等待期间可能已被用户或运行结束关闭。
+      if (tabs.has(id)) {
+        // 失败页仍是活动页时才恢复原页；期间已切走则尊重当时的选择。
+        const wasActive = activeId === id;
+        close(id);
+
+        if (wasActive && previous && tabs.has(previous)) {
+          select(previous);
+        }
+      }
+
+      throw error;
     }
 
     return id;
@@ -415,17 +446,9 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     await dispatchBrowserAction(devtools, input, { x: point.x * scale, y: point.y * scale });
   }
 
-  const webContents: BrowserContents = {
-    list,
-    async open(url) {
-      const id = await openTab(agentUrl(url));
-      agentTabs.add(id);
-
-      return id;
-    },
-    select,
-    navigate: (url, id) => navigate(agentUrl(url), id),
-    async snapshot(id) {
+  /** 按明确的标签 ID 读取网页，由 agent 视图负责解析默认目标与归属。 */
+  const pages = {
+    async snapshot(id: string) {
       const contents = lookup(id)?.webContents;
 
       if (!contents || !isWebUrl(contents.getURL())) {
@@ -450,10 +473,10 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
         text: typeof text === 'string' ? text.slice(0, 16000) : '',
       };
     },
-    async screenshot(id = activeId ?? undefined) {
+    async screenshot(id: string) {
       const contents = lookup(id)?.webContents;
 
-      if (!id || !contents || !bounds || !isWebUrl(contents.getURL())) {
+      if (!contents || !bounds || !isWebUrl(contents.getURL())) {
         return null;
       }
 
@@ -469,9 +492,138 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
         }
       }
     },
-    interact,
-    close,
   };
+
+  /**
+   * 为一次 agent 运行创建独立的浏览器视图。
+   *
+   * 省略 tabId 时指向本次运行的默认标签页，而不是执行当下的活动页；
+   * 其他运行打开的标签页对本次运行不可见。
+   */
+  function agent() {
+    const owner = Symbol('agent-run');
+    /** 本次运行的默认标签页；为 null 表示曾经选定但已被关闭。 */
+    let current: string | null | undefined;
+
+    function usable(id: string) {
+      const tabOwner = owners.get(id);
+
+      return tabs.has(id) && (tabOwner === undefined || tabOwner === owner);
+    }
+
+    function defaultTarget() {
+      if (current === undefined) {
+        // 尚未选定标签页时沿用用户正在查看的网页，但不借用其他运行的标签页。
+        if (activeId && usable(activeId)) {
+          current = activeId;
+        }
+
+        return current;
+      }
+
+      if (current && !usable(current)) {
+        // 默认页关闭后不改落到其他网页，需重新 open 或 switch。
+        current = null;
+      }
+
+      return current ?? undefined;
+    }
+
+    function target(id?: string) {
+      if (id === undefined) {
+        return defaultTarget();
+      }
+
+      if (!usable(id)) {
+        throw new Error('网页标签页不存在。');
+      }
+
+      return id;
+    }
+
+    function required(id?: string) {
+      const resolved = target(id);
+
+      if (!resolved) {
+        throw new Error(
+          current === null
+            ? '默认网页已关闭，请用 open 打开或用 switch 选择标签页。'
+            : '请先用 open 打开网页。',
+        );
+      }
+
+      return resolved;
+    }
+
+    async function open(url: string) {
+      const id = await openOwnedTab(agentUrl(url), owner);
+      current = id;
+
+      return id;
+    }
+
+    const webContents: BrowserContents = {
+      list() {
+        const { tabs: all } = list();
+
+        return { activeId: defaultTarget() ?? null, tabs: all.filter(tab => usable(tab.id)) };
+      },
+      open,
+      select(id) {
+        select(required(id));
+        current = id;
+      },
+      async navigate(url, id) {
+        const resolved = target(id);
+
+        if (!resolved) {
+          if (current === null) {
+            required();
+          }
+
+          await open(url);
+
+          return;
+        }
+
+        current = resolved;
+        await navigate(agentUrl(url), resolved);
+      },
+      async snapshot(id) {
+        const resolved = target(id);
+
+        return resolved ? pages.snapshot(resolved) : null;
+      },
+      async screenshot(id) {
+        const resolved = target(id);
+
+        return resolved ? pages.screenshot(resolved) : null;
+      },
+      interact: (input, signal) => interact({ ...input, tabId: required(input.tabId) }, signal),
+      close(id) {
+        const resolved = required(id);
+
+        if (id === undefined && owners.get(resolved) !== owner) {
+          throw new Error('关闭用户的网页需要提供 tabId。');
+        }
+
+        close(resolved);
+      },
+    };
+
+    return {
+      webContents,
+      /** 关闭本次运行打开且仍存在的标签页。 */
+      release() {
+        // Map 在遍历中删除当前项是安全的。
+        for (const [id, tabOwner] of owners) {
+          if (tabOwner === owner) {
+            close(id);
+          }
+        }
+      },
+    };
+  }
 
   window.on('resize', syncBounds);
   window.on('blur', () => setPointerInside(false));
@@ -486,9 +638,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
   });
 
   return {
-    webContents,
-    /** 当前由 agent 打开且仍未关闭的标签页。 */
-    agentTabs: () => new Set(agentTabs),
+    agent,
     navigate,
     openTab,
     select,
