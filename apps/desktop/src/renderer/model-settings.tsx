@@ -1,10 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Settings2, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
@@ -20,13 +29,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import { modelApis } from '../shared/model-settings.ts';
 import type { CustomModel, CustomProvider } from '../shared/model-settings.ts';
+import { dialogOrigin } from './dialog-origin.ts';
 import { rpc } from './rpc.ts';
 import { SearchableSelect } from './searchable-select.tsx';
 
 export const modelCatalogQuery = { queryKey: ['model-catalog'], queryFn: () => rpc.models.state() };
 type Catalog = Awaited<ReturnType<typeof rpc.models.state>>;
 type ConfiguredProvider = Catalog['custom'][number];
-const newProvider = '@new';
 
 const apiLabels: Record<CustomProvider['api'], string> = {
   'openai-completions': 'OpenAI Chat Completions',
@@ -35,81 +44,224 @@ const apiLabels: Record<CustomProvider['api'], string> = {
   'google-generative-ai': 'Google Generative AI',
 };
 
+type DialogTarget =
+  | { kind: 'new' }
+  | { kind: 'preset'; id: string }
+  | { kind: 'custom'; provider: ConfiguredProvider };
+
+interface ProviderEntry {
+  key: string;
+  name: string;
+  detail: string;
+  custom: boolean;
+  target: DialogTarget;
+}
+
+function host(baseUrl: string) {
+  return URL.canParse(baseUrl) ? new URL(baseUrl).host : baseUrl;
+}
+
+/** 已配置的供应商：有凭证的内置供应商，以及全部自定义供应商。 */
+function configuredEntries(state: Catalog): ProviderEntry[] {
+  const presets = state.providers
+    .filter(item => !item.isCustom && (item.hasSavedKey || item.hasPiAuth))
+    .map((item): ProviderEntry => ({
+      key: `preset:${item.id}`,
+      name: item.name || item.id,
+      detail: `${item.models.length} 个模型 · ${item.hasSavedKey ? '本地密钥' : 'Pi 凭证'}`,
+      custom: false,
+      target: { kind: 'preset', id: item.id },
+    }));
+
+  const custom = state.custom.map((item): ProviderEntry => ({
+    key: `custom:${item.id}`,
+    name: item.name,
+    detail: `${host(item.baseUrl)} · ${item.models.length} 个模型 · ${item.hasSavedKey ? '本地密钥' : '无密钥'}`,
+    custom: true,
+    target: { kind: 'custom', provider: item },
+  }));
+
+  return [...presets, ...custom];
+}
+
 export function ModelSettings() {
   const catalog = useQuery(modelCatalogQuery);
+  const [target, setTarget] = useState<DialogTarget>();
+  const [open, setOpen] = useState(false);
+  const [origin, setOrigin] = useState<CSSProperties>();
+  /** 每次打开都换一个 key，让表单从空白或最新数据开始。 */
+  const [opened, setOpened] = useState(0);
+
+  function show(next: DialogTarget, trigger: HTMLElement) {
+    setOpened(count => count + 1);
+    setOrigin(dialogOrigin(trigger));
+    setTarget(next);
+    setOpen(true);
+  }
 
   return (
     <Card aria-labelledby="model-settings-heading">
-      <Tabs defaultValue="preset" className="gap-0">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <CardTitle id="model-settings-heading">模型供应商</CardTitle>
-          <TabsList>
-            <TabsTrigger value="preset">内置模型供应商</TabsTrigger>
-            <TabsTrigger value="custom">自定义模型 API</TabsTrigger>
-          </TabsList>
-        </CardHeader>
-        <CardContent className="pt-4">
-          {catalog.data ? (
-            <ProviderSettings state={catalog.data} />
-          ) : (
-            <p
-              role={catalog.isError ? 'alert' : 'status'}
-              className="text-muted-foreground text-sm"
-            >
-              {catalog.isError ? catalog.error.message : '正在加载模型目录…'}
-            </p>
-          )}
-        </CardContent>
-      </Tabs>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardTitle id="model-settings-heading">模型供应商</CardTitle>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!catalog.data}
+          onClick={event => show({ kind: 'new' }, event.currentTarget)}
+        >
+          <Plus data-icon="inline-start" />
+          添加供应商
+        </Button>
+      </CardHeader>
+      <CardContent>
+        {catalog.data ? (
+          <ProviderList
+            entries={configuredEntries(catalog.data)}
+            onEdit={(entry, trigger) => show(entry.target, trigger)}
+          />
+        ) : (
+          <p role={catalog.isError ? 'alert' : 'status'} className="text-muted-foreground text-sm">
+            {catalog.isError ? catalog.error.message : '正在加载模型目录…'}
+          </p>
+        )}
+      </CardContent>
+      {catalog.data && target && (
+        <ProviderDialog
+          key={opened}
+          state={catalog.data}
+          target={target}
+          open={open}
+          origin={origin}
+          onOpenChange={setOpen}
+        />
+      )}
     </Card>
   );
 }
 
-function ProviderSettings({ state }: { state: Catalog }) {
-  const [editing, setEditing] = useState(state.custom[0]?.id ?? newProvider);
-  const selected = state.custom.find(item => item.id === editing);
+function ProviderList({
+  entries,
+  onEdit,
+}: {
+  entries: ProviderEntry[];
+  onEdit: (entry: ProviderEntry, trigger: HTMLElement) => void;
+}) {
+  if (!entries.length) {
+    return (
+      <p className="text-muted-foreground text-sm">
+        还没有配置模型供应商。点击“添加供应商”填入 API Key，或接入自定义 API。
+      </p>
+    );
+  }
 
   return (
-    <>
-      <TabsContent value="preset">
-        <PresetKeys providers={state.providers.filter(item => !item.isCustom)} />
-      </TabsContent>
-      <TabsContent value="custom" className="grid gap-4">
-        {state.custom.length > 0 && (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="自定义供应商">
-            {state.custom.map(item => (
-              <Button
-                key={item.id}
-                type="button"
-                size="sm"
-                variant={item.id === editing ? 'secondary' : 'ghost'}
-                aria-pressed={item.id === editing}
-                onClick={() => setEditing(item.id)}
-              >
-                {item.name}
-              </Button>
-            ))}
-            <Button
-              type="button"
-              size="sm"
-              variant={editing === newProvider ? 'secondary' : 'ghost'}
-              aria-pressed={editing === newProvider}
-              onClick={() => setEditing(newProvider)}
-            >
-              <Plus data-icon="inline-start" />
-              新建
-            </Button>
+    <ul className="divide-border grid divide-y" aria-label="已配置的模型供应商">
+      {entries.map(entry => (
+        <li key={entry.key} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <span className="truncate">{entry.name}</span>
+              <Badge variant="secondary" className="shrink-0">
+                {entry.custom ? '自定义' : '内置'}
+              </Badge>
+            </p>
+            <p className="text-muted-foreground truncate text-xs">{entry.detail}</p>
           </div>
-        )}
-        <CustomProviderForm key={editing} existing={selected} onCreated={setEditing} />
-      </TabsContent>
-    </>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`编辑${entry.name}`}
+            onClick={event => onEdit(entry, event.currentTarget)}
+          >
+            <Pencil data-icon="inline-start" />
+            编辑
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function PresetKeys({ providers }: { providers: Catalog['providers'] }) {
+function dialogTitle(target: DialogTarget, presetName?: string) {
+  if (target.kind === 'new') {
+    return '添加供应商';
+  }
+
+  return target.kind === 'custom' ? target.provider.name : (presetName ?? target.id);
+}
+
+function ProviderDialog({
+  state,
+  target,
+  open,
+  origin,
+  onOpenChange,
+}: {
+  state: Catalog;
+  target: DialogTarget;
+  open: boolean;
+  origin?: CSSProperties;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const close = () => onOpenChange(false);
+  const presets = state.providers.filter(item => !item.isCustom);
+  const preset = target.kind === 'preset' ? presets.find(item => item.id === target.id) : undefined;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="login-dialog max-h-[85vh] overflow-y-auto sm:max-w-xl"
+        style={origin}
+      >
+        <DialogHeader>
+          <DialogTitle>{dialogTitle(target, preset?.name)}</DialogTitle>
+          <DialogDescription>
+            {target.kind === 'custom'
+              ? '修改地址、密钥和模型目录。'
+              : '填入 API Key 后，就能在聊天输入框选择这个供应商的模型。'}
+          </DialogDescription>
+        </DialogHeader>
+        {target.kind === 'new' && (
+          <Tabs defaultValue="preset">
+            <TabsList className="w-full">
+              <TabsTrigger value="preset">内置供应商</TabsTrigger>
+              <TabsTrigger value="custom">自定义 API</TabsTrigger>
+            </TabsList>
+            <TabsContent value="preset" className="pt-4">
+              <PresetKeys providers={presets} onSaved={close} />
+            </TabsContent>
+            <TabsContent value="custom" className="pt-4">
+              <CustomProviderForm onCreated={close} />
+            </TabsContent>
+          </Tabs>
+        )}
+        {target.kind === 'preset' && (
+          <PresetKeys providers={presets} fixedId={target.id} onSaved={close} />
+        )}
+        {target.kind === 'custom' && (
+          <CustomProviderForm
+            key={target.provider.id}
+            existing={target.provider}
+            onCreated={close}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PresetKeys({
+  providers,
+  fixedId,
+  onSaved,
+}: {
+  providers: Catalog['providers'];
+  /** 编辑已配置的供应商时固定选中，不再显示供应商选择。 */
+  fixedId?: string;
+  onSaved: () => void;
+}) {
   const client = useQueryClient();
-  const [providerId, setProviderId] = useState('');
+  const [providerId, setProviderId] = useState(fixedId ?? '');
   const [apiKey, setApiKey] = useState('');
   const provider = providers.find(item => item.id === providerId);
 
@@ -123,6 +275,7 @@ function PresetKeys({ providers }: { providers: Catalog['providers'] }) {
     async onSuccess() {
       setApiKey('');
       await client.invalidateQueries({ queryKey: modelCatalogQuery.queryKey });
+      onSaved();
     },
   });
 
@@ -134,26 +287,28 @@ function PresetKeys({ providers }: { providers: Catalog['providers'] }) {
       }}
     >
       <FieldGroup className="gap-4">
-        <Field>
-          <FieldLabel htmlFor="model-provider">供应商</FieldLabel>
-          <SearchableSelect
-            id="model-provider"
-            value={providerId}
-            placeholder="选择模型供应商"
-            searchPlaceholder="搜索供应商"
-            emptyText="没有匹配的供应商"
-            options={providers.map(item => ({
-              value: item.id,
-              label: item.name || item.id,
-              keywords: [item.id],
-            }))}
-            onChange={id => {
-              setProviderId(id);
-              setApiKey('');
-              save.reset();
-            }}
-          />
-        </Field>
+        {!fixedId && (
+          <Field>
+            <FieldLabel htmlFor="model-provider">供应商</FieldLabel>
+            <SearchableSelect
+              id="model-provider"
+              value={providerId}
+              placeholder="选择模型供应商"
+              searchPlaceholder="搜索供应商"
+              emptyText="没有匹配的供应商"
+              options={providers.map(item => ({
+                value: item.id,
+                label: item.name || item.id,
+                keywords: [item.id],
+              }))}
+              onChange={id => {
+                setProviderId(id);
+                setApiKey('');
+                save.reset();
+              }}
+            />
+          </Field>
+        )}
         {provider && (
           <Field>
             <FieldLabel htmlFor="preset-api-key">API Key</FieldLabel>
@@ -165,31 +320,29 @@ function PresetKeys({ providers }: { providers: Catalog['providers'] }) {
               onChange={event => setApiKey(event.target.value)}
             />
             {(provider.hasSavedKey || provider.hasPiAuth) && (
-              <FieldDescription>已有可用凭证。</FieldDescription>
+              <FieldDescription>
+                {provider.hasSavedKey ? '已保存本地密钥，填入新的会覆盖。' : '已有 Pi 凭证。'}
+              </FieldDescription>
             )}
           </Field>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={!providerId || !apiKey.trim() || save.isPending}>
-            保存凭证
-          </Button>
+        {save.isError && <FieldError>{save.error.message}</FieldError>}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {provider?.hasSavedKey && (
             <Button
               variant="ghost"
               type="button"
+              className="text-destructive hover:text-destructive mr-auto"
               disabled={save.isPending}
               onClick={() => save.mutate(true)}
             >
               清除本地密钥
             </Button>
           )}
-          {save.isSuccess && (
-            <p role="status" className="text-muted-foreground text-sm">
-              已保存
-            </p>
-          )}
+          <Button type="submit" disabled={!providerId || !apiKey.trim() || save.isPending}>
+            保存凭证
+          </Button>
         </div>
-        {save.isError && <FieldError>{save.error.message}</FieldError>}
       </FieldGroup>
     </form>
   );
