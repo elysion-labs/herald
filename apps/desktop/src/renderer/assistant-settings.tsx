@@ -132,13 +132,6 @@ function RuleRow({
 }) {
   return (
     <Field orientation="horizontal" data-disabled={availability?.disabled}>
-      <Switch
-        id={id}
-        checked={checked && !availability?.disabled}
-        disabled={availability?.disabled}
-        aria-describedby={`${id}-description`}
-        onCheckedChange={onCheckedChange}
-      />
       <FieldContent>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <FieldDescription id={`${id}-description`}>
@@ -147,6 +140,13 @@ function RuleRow({
         </FieldDescription>
       </FieldContent>
       {children}
+      <Switch
+        id={id}
+        checked={checked && !availability?.disabled}
+        disabled={availability?.disabled}
+        aria-describedby={`${id}-description`}
+        onCheckedChange={onCheckedChange}
+      />
     </Field>
   );
 }
@@ -154,7 +154,7 @@ function RuleRow({
 type Settings = AssistantSettings;
 type Save = (input: Partial<Settings>) => void;
 
-/** 规则下面的子项：开关或数字，缩进对齐在规则说明之下。 */
+/** 规则下面的子项：标题在左、开关或数字在右，略微缩进表示从属关系。 */
 function SubField({
   id,
   label,
@@ -167,7 +167,7 @@ function SubField({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 pl-11">
+    <div className="flex items-center justify-between gap-4 pl-4">
       <div className="text-muted-foreground flex flex-col gap-1 text-sm">
         <label htmlFor={id}>{label}</label>
         {notice && <FieldDescription id={`${id}-capability`}>{notice}</FieldDescription>}

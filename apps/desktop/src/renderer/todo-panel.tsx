@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Circle, CircleCheck, ListTodo, Undo2, X } from 'lucide-react';
+import { Circle, CircleCheck, ListTodo, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -93,17 +93,7 @@ function TodoOwner({ record }: { record: MemoryRecord }) {
   );
 }
 
-function TodoItem({
-  record,
-  done,
-  busy,
-  onToggle,
-}: {
-  record: MemoryRecord;
-  done: boolean;
-  busy: boolean;
-  onToggle: () => void;
-}) {
+function TodoItem({ record, onComplete }: { record: MemoryRecord; onComplete: () => void }) {
   const created = new Date(record.createdAt);
 
   return (
@@ -111,14 +101,13 @@ function TodoItem({
       <button
         type="button"
         className="todo-item"
-        data-done={done || undefined}
-        aria-label={done ? `撤销完成：${record.fact}` : `标记完成：${record.fact}`}
-        title={done ? '撤销完成' : '标记完成'}
-        disabled={busy}
-        onClick={onToggle}
+        aria-label={`标记完成：${record.fact}`}
+        title="标记完成"
+        onClick={onComplete}
       >
         <span className="todo-check" aria-hidden="true">
-          {done ? <CircleCheck /> : <Circle />}
+          <Circle className="todo-check-idle" />
+          <CircleCheck className="todo-check-hover" />
         </span>
         <span className="grid min-w-0 gap-0.5">
           <span className="todo-fact">{record.fact}</span>
@@ -129,7 +118,6 @@ function TodoItem({
             </time>
           </span>
         </span>
-        {done && <Undo2 className="todo-undo" aria-hidden="true" />}
       </button>
     </li>
   );
@@ -169,26 +157,23 @@ function TodoStatus({
 }
 
 /**
- * 直播中快速处理待办的悬浮面板：列出所有范围里未完成的待办，点一下标记完成。
- * 本次打开期间完成的条目归到「刚完成」，再点一下即可撤销误点。
+ * 直播中快速处理待办的悬浮面板：列出所有范围里未完成的待办，点一下标记完成并立即隐藏；
+ * 请求失败时恢复显示。误点可以在记忆页恢复为未完成。
  */
 export function TodoPanel({ onClose }: { onClose: () => void }) {
   const { open, error, pending } = useTodos(true);
   const complete = useCompleteTodo();
-  const [finished, setFinished] = useState<MemoryRecord[]>([]);
+  const [hidden, setHidden] = useState<string[]>([]);
 
-  const toggle = (record: MemoryRecord, done: boolean) =>
+  const finish = (record: MemoryRecord) => {
+    setHidden(current => [...current, record.id]);
     complete.mutate(
-      { scope: record.scope, id: record.id, done },
-      {
-        onSuccess: () =>
-          setFinished(current =>
-            done ? [record, ...current] : current.filter(item => item.id !== record.id),
-          ),
-      },
+      { scope: record.scope, id: record.id, done: true },
+      { onError: () => setHidden(current => current.filter(id => id !== record.id)) },
     );
+  };
 
-  const shown = open.filter(record => !finished.some(item => item.id === record.id));
+  const shown = open.filter(record => !hidden.includes(record.id));
 
   return (
     <section
@@ -216,36 +201,14 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
         <TodoStatus
           pending={pending && !open.length}
           error={error ?? complete.error}
-          empty={!shown.length && !finished.length}
+          empty={!shown.length}
         />
         {shown.length > 0 && (
           <ul className="grid gap-px">
             {shown.map(record => (
-              <TodoItem
-                key={record.id}
-                record={record}
-                done={false}
-                busy={complete.isPending}
-                onToggle={() => toggle(record, true)}
-              />
+              <TodoItem key={record.id} record={record} onComplete={() => finish(record)} />
             ))}
           </ul>
-        )}
-        {finished.length > 0 && (
-          <>
-            <h3 className="text-muted-foreground/70 px-2.5 pt-2 pb-1 text-[11px]">刚完成</h3>
-            <ul className="grid gap-px">
-              {finished.map(record => (
-                <TodoItem
-                  key={record.id}
-                  record={record}
-                  done
-                  busy={complete.isPending}
-                  onToggle={() => toggle(record, false)}
-                />
-              ))}
-            </ul>
-          </>
         )}
       </div>
     </section>

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, FieldLabel } from '@/components/ui/field';
+import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import {
   Select,
   SelectContent,
@@ -82,9 +82,14 @@ export function NotificationSettingsPanel() {
       </CardHeader>
       <CardContent className="grid gap-3">
         {data ? (
-          <Field>
-            <FieldLabel htmlFor="notification-sound">播放时机</FieldLabel>
-            <div className="flex flex-wrap items-center gap-2">
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor="notification-sound">播放时机</FieldLabel>
+              <FieldDescription>
+                仅直播提醒：礼物答谢、观众欢迎、进场分析、冷场和开播话题送达时播放
+              </FieldDescription>
+            </FieldContent>
+            <div className="flex shrink-0 items-center gap-2">
               <Select
                 value={data.sound}
                 disabled={save.isPending}
@@ -111,9 +116,15 @@ export function NotificationSettingsPanel() {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <Button type="button" variant="outline" onClick={playNotificationSound}>
-                <Volume2 data-icon="inline-start" aria-hidden="true" />
-                试听
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="试听提示音"
+                title="试听"
+                onClick={playNotificationSound}
+              >
+                <Volume2 aria-hidden="true" />
               </Button>
             </div>
           </Field>
