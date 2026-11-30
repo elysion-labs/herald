@@ -1152,7 +1152,9 @@ function ChatSession({ conversation }: { conversation: Conversation }) {
     },
   });
 
-  const centered = history.data?.length === 0 && !send.isPending && !reminder;
+  // 助手会话无论是否开播都用底部输入框布局，只有普通会话的空状态居中显示欢迎语。
+  const centered =
+    conversation.mode !== 'assistant' && history.data?.length === 0 && !send.isPending && !reminder;
 
   const busy = send.isPending || compacting;
 
