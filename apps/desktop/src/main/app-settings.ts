@@ -14,6 +14,8 @@ import {
 import type { NotificationSettings } from '../shared/notification-settings.ts';
 import { defaultVoiceSettings, voiceSettings } from '../shared/voice-settings.ts';
 import type { VoiceSettings } from '../shared/voice-settings.ts';
+import { defaultWindowSettings, windowSettings } from '../shared/window-settings.ts';
+import type { WindowSettings } from '../shared/window-settings.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 
@@ -50,6 +52,7 @@ export function openAppSettings(db: Database, directory: string) {
 
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
   const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
+  const window = entry('window', windowSettings, defaultWindowSettings);
 
   const appearance = entry<z.infer<typeof appearanceSettings>>('appearance', appearanceSettings, {
     theme: 'system',
@@ -70,6 +73,8 @@ export function openAppSettings(db: Database, directory: string) {
   return {
     theme: () => appearance.read().theme,
     saveTheme: (theme: z.infer<typeof themeSource>) => appearance.save({ theme }).theme,
+    window: () => window.read(),
+    saveWindow: (input: Partial<WindowSettings>) => window.save(input),
     voice: () => voice.read(),
     saveVoice: (input: Partial<VoiceSettings>) => voice.save(input),
     notifications: () => notifications.read(),
