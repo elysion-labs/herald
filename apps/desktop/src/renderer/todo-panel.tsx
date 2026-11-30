@@ -51,7 +51,7 @@ function useCompleteTodo() {
   });
 }
 
-/** 助手会话顶栏上的开关，显示未完成待办数。 */
+/** 对话区右上角的开关，和弹幕栏折叠按钮并排；有未完成待办时显示数量角标。 */
 export function TodoToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const { open: todos } = useTodos(false);
   const label = open ? '隐藏待办' : '显示待办';
@@ -59,16 +59,20 @@ export function TodoToggle({ open, onToggle }: { open: boolean; onToggle: () => 
   return (
     <Button
       variant="ghost"
-      size="xs"
-      className="text-muted-foreground rounded-md tabular-nums"
+      size="icon-sm"
+      className="text-muted-foreground relative rounded-lg"
       aria-label={`${label}（${todos.length} 条未完成）`}
       title={label}
       aria-pressed={open}
       aria-controls={open ? 'live-todos' : undefined}
       onClick={onToggle}
     >
-      <ListTodo data-icon="inline-start" />
-      {todos.length || ''}
+      <ListTodo />
+      {todos.length > 0 && (
+        <span className="todo-count" aria-hidden="true">
+          {todos.length > 99 ? '99+' : todos.length}
+        </span>
+      )}
     </Button>
   );
 }
@@ -163,7 +167,7 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <section id="live-todos" className="todo-float" aria-label="待办">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b px-3">
+      <header className="border-border flex h-9 shrink-0 items-center gap-2 border-b px-3">
         <ListTodo className="text-muted-foreground size-4" aria-hidden="true" />
         <h2 className="text-[13px] font-medium">待办</h2>
         <span className="text-muted-foreground text-[11px] tabular-nums">{shown.length}</span>

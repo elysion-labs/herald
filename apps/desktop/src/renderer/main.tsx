@@ -337,12 +337,6 @@ function Topbar({
   );
 }
 
-function LiveTodosToggle() {
-  const { todosOpen, setTodosOpen } = useContext(shellContext);
-
-  return <TodoToggle open={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />;
-}
-
 function ConversationTitle({ tab }: { tab: DesktopTab }) {
   const conversation = useCurrentConversation();
 
@@ -356,12 +350,7 @@ function ConversationTitle({ tab }: { tab: DesktopTab }) {
         <PlatformIcons platforms={conversation.livePlatforms} size={16} />
       )}
       <h1 className="truncate text-sm font-medium">{conversation.title}</h1>
-      {conversation.mode === 'assistant' && (
-        <>
-          <LiveControl conversation={conversation} />
-          <LiveTodosToggle />
-        </>
-      )}
+      {conversation.mode === 'assistant' && <LiveControl conversation={conversation} />}
     </div>
   );
 }
@@ -477,11 +466,12 @@ function LivePage() {
 }
 
 function DanmakuToggle() {
-  const { danmakuOpen, setDanmakuOpen } = useContext(shellContext);
+  const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
   const label = danmakuOpen ? '收起实时弹幕' : '展开实时弹幕';
 
   return (
-    <div className="flex shrink-0 justify-end px-2 pt-2">
+    <div className="flex shrink-0 justify-end gap-0.5 px-2 pt-2">
+      <TodoToggle open={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />
       <Button
         variant="ghost"
         size="icon-sm"

@@ -1483,3 +1483,19 @@ svg.lucide-chevron-down {
   color: var(--muted-foreground);
   text-decoration: line-through;
 }
+.todo-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
