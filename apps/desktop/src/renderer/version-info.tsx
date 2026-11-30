@@ -1,4 +1,5 @@
-import { ChevronDown, ExternalLink, Info, RefreshCw } from 'lucide-react';
+import Info from 'kubai-icons-react/icons/info';
+import { ChevronDown, ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -17,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { DesktopRelease } from '../main/releases.ts';
 import { desktopName, desktopVersion } from '../shared/version.ts';
 import { completeChangelog, currentChangelog } from './changelog.ts';
+import { kubaiMixed } from './kubai-colors.ts';
 import { ReleaseNotes, releaseDialogClassName } from './release-notes.tsx';
 import { rpc } from './rpc.ts';
 import { VersionToast } from './version-toast.tsx';
@@ -88,7 +90,7 @@ export function VersionInfoTrigger() {
       <TooltipTrigger asChild>
         <DialogTrigger asChild>
           <button type="button" className="rail-link text-muted-foreground" aria-label="版本信息">
-            <Info className="size-[18px]" aria-hidden="true" />
+            <Info size={21} color={kubaiMixed.info} trigger="parent" aria-hidden="true" />
           </button>
         </DialogTrigger>
       </TooltipTrigger>

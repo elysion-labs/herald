@@ -13,6 +13,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   Navigate,
   Outlet,
   RouterProvider,
@@ -22,7 +23,9 @@ import {
 } from '@tanstack/react-router';
 import Lightbulb from 'kubai-icons-react/icons/lightbulb';
 import Messages from 'kubai-icons-react/icons/messages';
+import Moon from 'kubai-icons-react/icons/moon';
 import SkillsIcon from 'kubai-icons-react/icons/sparkles';
+import Sun from 'kubai-icons-react/icons/sun';
 import Tv from 'kubai-icons-react/icons/tv';
 import {
   ArrowLeft,
@@ -31,6 +34,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Radio,
   Shrink,
   X,
 } from 'lucide-react';
@@ -99,6 +103,7 @@ import type { LiveReminder } from './reminders.tsx';
 import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
+import { keepSubscribed } from './subscription.ts';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import { VersionInfo } from './version-info.tsx';
@@ -348,7 +353,7 @@ function Topbar({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground rounded-lg"
+          className="panel-toggle text-muted-foreground rounded-lg"
           aria-label={panelOpen ? '收起第二栏' : '展开第二栏'}
           aria-controls={onTogglePanel ? 'workspace-list' : undefined}
           aria-expanded={panelOpen}
@@ -360,7 +365,81 @@ function Topbar({
       </div>
       <WindowNav />
       <ConversationTitle tab={tab} />
+      {tab !== '/live' && (
+        <Button asChild variant="ghost" size="sm" className="text-muted-foreground rounded-lg">
+          <Link to="/live">
+            <Radio data-icon="inline-start" />
+            返回直播助手
+          </Link>
+        </Button>
+      )}
+      <ThemeToggle />
     </header>
+  );
+}
+
+function ThemeToggle() {
+  const [nativeDark, setNativeDark] = useState<boolean>();
+  const dark = nativeDark ?? initialDark;
+
+  const saveTheme = useMutation({
+    mutationFn: (theme: 'light' | 'dark') => rpc.settings.saveTheme(theme),
+    onSuccess: setNativeDark,
+  });
+
+  useLayoutEffect(() => {
+    applyTheme(dark);
+  }, [dark]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void keepSubscribed({
+      signal,
+      async run(connected) {
+        const updates = await rpc.settings.watchTheme(undefined, { signal });
+        connected();
+
+        for await (const dark of updates) {
+          setNativeDark(dark);
+        }
+      },
+      onConnected: () => undefined,
+      onDisconnected: error => console.error('主题订阅失败', error),
+    });
+
+    return () => controller.abort();
+  }, []);
+
+  const label = dark ? '切换为浅色主题' : '切换为深色主题';
+  const Icon = dark ? Sun : Moon;
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground ml-auto rounded-lg"
+        aria-label={label}
+        title={label}
+        disabled={nativeDark === undefined || saveTheme.isPending}
+        onClick={() => saveTheme.mutate(dark ? 'light' : 'dark')}
+      >
+        <Icon
+          className="size-[22px]"
+          color={dark ? kubaiMixed.sun : kubaiMixed.moon}
+          trigger="parent"
+          aria-hidden="true"
+        />
+      </Button>
+      {saveTheme.isError && (
+        <span className="sr-only" role="alert">
+          无法保存主题：{saveTheme.error.message}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -382,64 +461,35 @@ function ConversationTitle({ tab }: { tab: DesktopTab }) {
   );
 }
 
-/** 弹幕栏用可折叠面板开合，开合那一刻给面板宽度加上过渡，拖动时不受影响。 */
-function useAnimatedCollapse(open: boolean, setOpen: (open: boolean) => void) {
-  const panel = usePanelRef();
-  const [animating, setAnimating] = useState(false);
-  const mounted = useRef(false);
-
-  useLayoutEffect(() => {
-    const handle = panel.current;
-
-    if (!handle) {
-      return;
-    }
-
-    // 首次挂载直接到位，不播放动画。
-    if (!mounted.current) {
-      mounted.current = true;
-
-      if (!open) {
-        handle.collapse();
-      }
-
-      return;
-    }
-
-    if (open === !handle.isCollapsed()) {
-      return;
-    }
-
-    setAnimating(true);
-    // 先让过渡样式生效，再改变宽度。
-    const frame = requestAnimationFrame(() => (open ? handle.expand() : handle.collapse()));
-    const timer = setTimeout(() => setAnimating(false), 260);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [open, panel]);
-
-  return {
-    panel,
-    animating,
-    // 拖到最窄折叠或拖开时同步开关状态。
-    onResize: () => {
-      const handle = panel.current;
-
-      if (handle && !animating && handle.isCollapsed() === open) {
-        setOpen(!open);
-      }
-    },
-  };
-}
-
 function LivePage() {
   const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
-  const danmaku = useAnimatedCollapse(danmakuOpen, setDanmakuOpen);
+  const danmaku = usePanelRef();
+  const danmakuReveal = useRef<HTMLDivElement>(null);
   const query = useConversations();
   const conversation = query.data?.find(item => item.mode === 'assistant');
+  const hasConversation = Boolean(conversation);
+
+  useLayoutEffect(() => {
+    const panel = danmaku.current;
+
+    if (!panel) {
+      return;
+    }
+
+    if (danmakuOpen) {
+      danmakuReveal.current?.style.removeProperty('--danmaku-closing-width');
+
+      if (panel.isCollapsed()) {
+        panel.expand();
+      }
+    } else if (!panel.isCollapsed()) {
+      danmakuReveal.current?.style.setProperty(
+        '--danmaku-closing-width',
+        `${panel.getSize().inPixels}px`,
+      );
+      panel.collapse();
+    }
+  }, [danmaku, danmakuOpen, hasConversation]);
 
   if (!conversation) {
     return (
@@ -455,9 +505,13 @@ function LivePage() {
     <div className="route-content live-page">
       <ResizablePanelGroup
         className="h-full"
-        data-animating={danmaku.animating || undefined}
         orientation="horizontal"
         id="herald-live"
+        onLayoutChanged={(layout, { isUserInteraction }) => {
+          if (isUserInteraction) {
+            setDanmakuOpen(layout.danmaku > 0);
+          }
+        }}
       >
         <ResizablePanel id="conversation" minSize="300px">
           <div className="relative h-full">
@@ -476,16 +530,17 @@ function LivePage() {
         />
         <ResizablePanel
           id="danmaku"
-          panelRef={danmaku.panel}
+          panelRef={danmaku}
           defaultSize="260px"
           minSize="220px"
           maxSize="30%"
           collapsible
           collapsedSize={0}
-          style={{ overflow: 'hidden' }}
-          onResize={danmaku.onResize}
+          style={{ position: 'relative', overflow: 'visible' }}
         >
-          <DanmakuPanel key={conversation.id} />
+          <div ref={danmakuReveal} className="danmaku-reveal" inert={!danmakuOpen}>
+            <DanmakuPanel key={conversation.id} />
+          </div>
         </ResizablePanel>
       </ResizablePanelGroup>
     </div>
@@ -502,7 +557,7 @@ function DanmakuToggle() {
       <Button
         variant="ghost"
         size="icon-sm"
-        className="text-muted-foreground rounded-lg"
+        className="panel-toggle text-muted-foreground rounded-lg"
         aria-label={label}
         title={label}
         aria-expanded={danmakuOpen}
@@ -522,6 +577,8 @@ function ConversationBody({
   conversation: Conversation;
   showDanmakuToggle?: boolean;
 }) {
+  const awaitingLive = conversation.mode === 'assistant' && conversation.liveStartedAt === null;
+
   return (
     <main className="flex h-full min-w-0 flex-col" aria-label="会话内容">
       {showDanmakuToggle && <DanmakuToggle />}
@@ -530,7 +587,11 @@ function ConversationBody({
         isAssistant={conversation.mode === 'assistant'}
       />
       <div className="relative min-h-0 flex-1">
-        <ChatSession key={conversation.id} id={conversation.id} />
+        <ChatSession
+          key={conversation.id}
+          conversation={conversation}
+          awaitingLive={awaitingLive}
+        />
       </div>
     </main>
   );
@@ -991,33 +1052,16 @@ function ChatTranscript({
   );
 }
 
-/**
- * 选了「先在这里准备」后，本次运行内不再为这场会话弹出遮罩：切到别的页面再回来也一样。
- * 收起后把焦点交给输入框，直接进入对话。
- */
-function useStartLiveOverlay(
-  conversation: Conversation | undefined,
-  input: React.RefObject<HTMLTextAreaElement | null>,
-) {
-  const key = conversation ? `herald:preparing:${conversation.id}` : undefined;
-  const [dismissed, setPreparing] = useState(false);
-  // 会话数据可能晚于首次渲染到达，每次渲染都读一下已保存的选择。
-  const preparing = dismissed || Boolean(key && sessionStorage.getItem(key));
+function StartLivePrompt() {
+  const create = useCreateConversation();
 
-  const visible =
-    conversation?.mode === 'assistant' && conversation.liveStartedAt === null && !preparing;
-
-  return {
-    visible,
-    dismiss: () => {
-      if (key) {
-        sessionStorage.setItem(key, '1');
-      }
-
-      setPreparing(true);
-      requestAnimationFrame(() => input.current?.focus());
-    },
-  };
+  return (
+    <StartLiveOverlay
+      onPrepare={() => create.mutate()}
+      preparing={create.isPending}
+      prepareError={create.error?.message}
+    />
+  );
 }
 
 function useComposerPlacement(
@@ -1070,7 +1114,14 @@ function useComposerPlacement(
   }, [body, composer, centered]);
 }
 
-function ChatSession({ id }: { id: string }) {
+function ChatSession({
+  conversation,
+  awaitingLive,
+}: {
+  conversation: Conversation;
+  awaitingLive: boolean;
+}) {
+  const { id } = conversation;
   const { id: workspaceId } = useWorkspace();
   const input = useRef<HTMLTextAreaElement>(null);
   const chatBody = useRef<HTMLDivElement>(null);
@@ -1085,8 +1136,6 @@ function ChatSession({ id }: { id: string }) {
   };
 
   const history = useQuery({ ...historyQuery, refetchOnWindowFocus: false });
-  const conversation = useConversations().data?.find(item => item.id === id);
-  const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
   const compactionKey = [...workspaceKey(workspaceId), 'compact', id];
@@ -1126,8 +1175,7 @@ function ChatSession({ id }: { id: string }) {
     },
   });
 
-  const centered =
-    !startOverlay.visible && history.data?.length === 0 && !send.isPending && !reminder;
+  const centered = !awaitingLive && history.data?.length === 0 && !send.isPending && !reminder;
 
   const busy = send.isPending || compacting;
 
@@ -1143,13 +1191,8 @@ function ChatSession({ id }: { id: string }) {
           replies={replies}
           reminder={reminder}
         />
-        {startOverlay.visible && <StartLiveOverlay onDismiss={startOverlay.dismiss} />}
-        <div
-          ref={composer}
-          className="chat-composer"
-          data-centered={centered}
-          inert={startOverlay.visible}
-        >
+        {awaitingLive && <StartLivePrompt />}
+        <div ref={composer} className="chat-composer" data-centered={centered} inert={awaitingLive}>
           {centered && <h2 className="chat-welcome">今天想聊点什么？</h2>}
           <ChatComposer
             id={id}
@@ -1329,10 +1372,9 @@ if (!root) {
   throw new Error('Missing application root');
 }
 
-const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-const applyTheme = () => document.documentElement.classList.toggle('dark', darkScheme.matches);
-applyTheme();
-darkScheme.addEventListener('change', applyTheme);
+const initialDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+const applyTheme = (dark: boolean) => document.documentElement.classList.toggle('dark', dark);
+applyTheme(initialDark);
 
 createRoot(root).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

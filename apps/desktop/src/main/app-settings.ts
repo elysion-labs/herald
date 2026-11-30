@@ -19,6 +19,9 @@ import type { Database } from './db/index.ts';
 
 const updateSettings = z.object({ skippedVersions: z.array(z.string()) });
 
+export const themeSource = z.enum(['system', 'light', 'dark']);
+const appearanceSettings = z.object({ theme: themeSource });
+
 export function openAppSettings(db: Database, directory: string) {
   const { appSettings } = schema;
   const agentDir = join(directory, 'agent');
@@ -48,6 +51,10 @@ export function openAppSettings(db: Database, directory: string) {
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
   const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
 
+  const appearance = entry<z.infer<typeof appearanceSettings>>('appearance', appearanceSettings, {
+    theme: 'system',
+  });
+
   const updates = entry('updates', updateSettings, {
     skippedVersions: [],
   });
@@ -61,6 +68,8 @@ export function openAppSettings(db: Database, directory: string) {
   );
 
   return {
+    theme: () => appearance.read().theme,
+    saveTheme: (theme: z.infer<typeof themeSource>) => appearance.save({ theme }).theme,
     voice: () => voice.read(),
     saveVoice: (input: Partial<VoiceSettings>) => voice.save(input),
     notifications: () => notifications.read(),
