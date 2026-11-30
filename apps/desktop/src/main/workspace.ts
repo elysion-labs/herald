@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createConversationRuntime } from '@herald/agent';
-import type { AgentTools } from '@herald/agent';
+import type { AgentRunEnd, AgentTools } from '@herald/agent';
 import { openDanmakuStore } from '@herald/danmaku';
 import { assistantSettings } from '@herald/live-assistant/settings';
 import type { AssistantSettings } from '@herald/live-assistant/settings';
@@ -32,9 +32,18 @@ interface WorkspaceOptions {
   agentDir: string;
   settings: ReturnType<typeof openAppSettings>;
   models: ReturnType<typeof openModelSettings>;
+  onRunEnd: (event: AgentRunEnd) => void;
 }
 
-export function openWorkspace({ db, id, directory, agentDir, settings, models }: WorkspaceOptions) {
+export function openWorkspace({
+  db,
+  id,
+  directory,
+  agentDir,
+  settings,
+  models,
+  onRunEnd,
+}: WorkspaceOptions) {
   mkdirSync(directory, { recursive: true });
   const memory = openMemoryLibrary(join(directory, 'memory'));
   const rooms = openLiveRooms(db, id);
@@ -69,6 +78,7 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
     rename: sessions.rename,
     currentModel: conversationId => models.current(conversationId),
     agentSettings: settings.agent,
+    onRunEnd,
     memory,
     danmaku,
     platforms: rooms.boundPlatforms,

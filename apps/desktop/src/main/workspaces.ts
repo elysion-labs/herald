@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter, on } from 'node:events';
 import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { AgentRunEnd } from '@herald/agent';
 import { defaultAssistantSettings } from '@herald/live-assistant/settings';
 import { ORPCError } from '@orpc/server';
 import { asc, eq } from 'drizzle-orm';
@@ -48,6 +50,7 @@ export function openWorkspaces(directory: string) {
   const db = openDatabase(directory);
   const models = openModelSettings(db, directory);
   const settings = openAppSettings(db, directory);
+  const runEvents = new EventEmitter<{ end: [AgentRunEnd] }>();
   const { workspaces, danmaku } = schema;
   const instances = new Map<string, ReturnType<typeof openWorkspace>>();
   const workspaceDirectory = (id: string) => join(workspaceRoot, id);
@@ -73,6 +76,7 @@ export function openWorkspaces(directory: string) {
       agentDir,
       settings,
       models,
+      onRunEnd: event => runEvents.emit('end', event),
     });
   }
 
@@ -125,6 +129,13 @@ export function openWorkspaces(directory: string) {
     create,
     models,
     settings,
+    async *watchRunEnds(signal?: AbortSignal) {
+      for await (const [event] of on(runEvents, 'end', { signal }) as AsyncIterable<
+        [AgentRunEnd]
+      >) {
+        yield event;
+      }
+    },
     rename(id: string, name: string) {
       get(id);
 
