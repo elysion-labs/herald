@@ -32,17 +32,13 @@ describe('语音模型安装状态', () => {
     const entered = deferred();
 
     const install = vi.fn(async (directory: string, progress: (bytes: number) => void) => {
-      progress(67_400_000);
+      progress(82_000_000);
       entered.resolve();
       await gate.promise;
       await Promise.all(
-        [
-          'encoder.int8.onnx',
-          'decoder.onnx',
-          'joiner.int8.onnx',
-          'tokens.txt',
-          'silero_vad.onnx',
-        ].map(file => writeFile(join(directory, file), file)),
+        ['model.int8.onnx', 'tokens.txt', 'LICENSE', 'silero_vad.onnx'].map(file =>
+          writeFile(join(directory, file), file),
+        ),
       );
     });
 

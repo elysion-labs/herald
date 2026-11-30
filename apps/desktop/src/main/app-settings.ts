@@ -45,7 +45,14 @@ export function openAppSettings(db: Database, directory: string) {
 
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
   const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
-  const voice = entry('voice', voiceSettings, defaultVoiceSettings);
+
+  const voice = entry(
+    'voice',
+    voiceSettings.extend({
+      silenceMs: voiceSettings.shape.silenceMs.default(defaultVoiceSettings.silenceMs),
+    }),
+    defaultVoiceSettings,
+  );
 
   return {
     voice: () => voice.read(),

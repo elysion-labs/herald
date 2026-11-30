@@ -26,6 +26,7 @@ import { ChatModelControls } from './chat-model-controls.tsx';
 import { ContextUsage } from './context-usage.tsx';
 import { QuickPrompts } from './quick-prompts.tsx';
 import { rpc } from './rpc.ts';
+import { VoiceCaptureControl } from './voice-capture.tsx';
 import { useWorkspace } from './workspace-context.ts';
 
 export interface ComposerMessage {
@@ -106,12 +107,13 @@ export function ChatComposer({
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const frozen = busy || submitting;
+  const isAssistant = conversation?.mode === 'assistant';
 
   /** 助手会话里主播正在输入时，告诉调度器先暂存非紧急提醒（最多每 3 秒一次）。 */
   function reportTyping() {
     const now = Date.now();
 
-    if (conversation?.mode === 'assistant' && now - typingReported.current > 3000) {
+    if (isAssistant && now - typingReported.current > 3000) {
       typingReported.current = now;
       void rpc.assistant.typing({ workspaceId, id }).catch(() => undefined);
     }
@@ -297,6 +299,7 @@ export function ChatComposer({
             onSend={message => onSend({ text: message, attachments: [] })}
           />
           <ChatModelControls id={id} disabled={frozen} side={popupSide} />
+          <VoiceCaptureControl enabled={isAssistant} workspaceId={workspaceId} id={id} />
           <div className="ml-auto flex items-center gap-1">
             <ContextUsage id={id} side={popupSide} />
             <InputGroupButton

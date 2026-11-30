@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -43,7 +44,9 @@ function modelLabel(status: ModelStatus | undefined) {
       return '正在删除…';
     }
 
-    case 'failed':
+    case 'failed': {
+      return '下载失败';
+    }
 
     case 'missing': {
       return '未下载';
@@ -82,7 +85,7 @@ function VoiceModelField() {
       <Field orientation="horizontal">
         <FieldContent>
           <FieldLabel htmlFor="voice-model">本地识别模型</FieldLabel>
-          <FieldDescription>Zipformer 中英流式识别和 Silero VAD，下载约 135 MB。</FieldDescription>
+          <FieldDescription>SenseVoice int8 和 Silero VAD，下载约 164 MB。</FieldDescription>
         </FieldContent>
         <div className="flex shrink-0 items-center justify-end gap-2">
           <span className="text-muted-foreground text-xs" role="status">
@@ -105,6 +108,57 @@ function VoiceModelField() {
         </p>
       )}
     </>
+  );
+}
+
+function SilenceField({
+  silenceMs,
+  disabled,
+  save,
+}: {
+  silenceMs: number;
+  disabled: boolean;
+  save: (value: number) => void;
+}) {
+  return (
+    <Field orientation="horizontal">
+      <FieldContent>
+        <FieldLabel htmlFor="voice-silence">断句静音时长</FieldLabel>
+        <FieldDescription>静音达到此时长后结束当前句子，下次收音时生效。</FieldDescription>
+      </FieldContent>
+      <div className="flex shrink-0 items-center gap-2">
+        <Input
+          key={silenceMs}
+          id="voice-silence"
+          type="number"
+          min={300}
+          max={2500}
+          step={100}
+          defaultValue={silenceMs}
+          disabled={disabled}
+          className="w-24 text-right"
+          onBlur={event => {
+            const value = event.currentTarget.valueAsNumber;
+
+            if (
+              event.currentTarget.validity.valid &&
+              Number.isInteger(value) &&
+              value !== silenceMs
+            ) {
+              save(value);
+            } else {
+              event.currentTarget.value = String(silenceMs);
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.currentTarget.blur();
+            }
+          }}
+        />
+        <span className="text-muted-foreground text-sm">毫秒</span>
+      </div>
+    </Field>
   );
 }
 
@@ -181,6 +235,8 @@ export function VoiceSettingsPanel() {
     data.deviceId !== 'default' &&
     !microphones.some(device => device.deviceId === data.deviceId);
 
+  const message = deviceError || save.error?.message;
+
   return (
     <Card>
       <CardHeader>
@@ -232,12 +288,19 @@ export function VoiceSettingsPanel() {
             {error?.message ?? '正在加载…'}
           </p>
         )}
-        {(deviceError || save.error) && (
+        {message && (
           <p role="alert" className="text-destructive text-sm">
-            {deviceError || save.error?.message}
+            {message}
           </p>
         )}
         <VoiceModelField />
+        {data && (
+          <SilenceField
+            silenceMs={data.silenceMs}
+            disabled={save.isPending}
+            save={silenceMs => save.mutate({ silenceMs })}
+          />
+        )}
       </CardContent>
     </Card>
   );

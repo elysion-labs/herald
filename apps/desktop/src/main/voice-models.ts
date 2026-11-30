@@ -12,16 +12,15 @@ import { ORPCError } from '@orpc/server';
 const run = promisify(execFile);
 const release = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
 
-const zipformer =
-  'sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05';
+const senseVoice = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 
 const vadFile = 'silero_vad.onnx';
-const recognizerFiles = ['encoder.int8.onnx', 'decoder.onnx', 'joiner.int8.onnx', 'tokens.txt'];
+const recognizerFiles = ['model.int8.onnx', 'tokens.txt', 'LICENSE'];
 
 const archive = {
-  name: `${zipformer}.tar.bz2`,
-  size: 133895136,
-  digest: 'fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74',
+  name: `${senseVoice}.tar.bz2`,
+  size: 163002883,
+  digest: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
 };
 
 const vad = {
@@ -80,7 +79,7 @@ async function installModel(staging: string, progress: (bytes: number) => void) 
   await download(archive, staging, progress);
   await download(vad, staging, progress);
   const archivePath = join(staging, archive.name);
-  // 校验固定版本的归档后，只解压识别需要的四个文件。
+  // 校验固定版本的归档后，只解压模型、词表和许可证。
   await run(
     'tar',
     [
@@ -90,7 +89,7 @@ async function installModel(staging: string, progress: (bytes: number) => void) 
       staging,
       '--strip-components',
       '1',
-      ...recognizerFiles.map(file => `${zipformer}/${file}`),
+      ...recognizerFiles.map(file => `${senseVoice}/${file}`),
     ],
     { windowsHide: true },
   );
@@ -99,7 +98,7 @@ async function installModel(staging: string, progress: (bytes: number) => void) 
 
 export function createVoiceModels(userData: string, install = installModel) {
   const root = join(userData, 'voice-models');
-  const directory = join(root, zipformer);
+  const directory = join(root, senseVoice);
   let operation: ModelStatus | undefined;
 
   const installed = () =>
