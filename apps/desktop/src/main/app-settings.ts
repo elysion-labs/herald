@@ -7,6 +7,11 @@ import type { z } from 'zod';
 
 import { agentSettings, defaultAgentSettings } from '../shared/agent-settings.ts';
 import type { AgentSettings } from '../shared/agent-settings.ts';
+import {
+  defaultNotificationSettings,
+  notificationSettings,
+} from '../shared/notification-settings.ts';
+import type { NotificationSettings } from '../shared/notification-settings.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 
@@ -37,8 +42,11 @@ export function openAppSettings(db: Database, directory: string) {
   }
 
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
+  const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
 
   return {
+    notifications: () => notifications.read(),
+    saveNotifications: (input: Partial<NotificationSettings>) => notifications.save(input),
     agent: () => agent.read(),
     /** 设置页展示用：当前配置、默认提示词与 pi 资源目录。 */
     agentState: () => ({ ...agent.read(), defaultSystemPrompt, agentDir }),

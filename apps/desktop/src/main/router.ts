@@ -18,6 +18,7 @@ import {
   presetKeyInput,
   removeProviderInput,
 } from '../shared/model-settings.ts';
+import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import type { createWorkspaceBrowser } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
@@ -268,6 +269,10 @@ export function createRouter(
         ),
     },
     settings: {
+      notifications: os.handler(() => settings.notifications()),
+      saveNotifications: os
+        .input(notificationSettings.partial())
+        .handler(({ input }) => settings.saveNotifications(input)),
       agent: os.handler(() => settings.agentState()),
       saveAgent: os
         .input(agentSettings.partial())
@@ -293,6 +298,7 @@ export function createRouter(
     },
 
     conversations: {
+      watchRunEnds: os.handler(({ signal }) => workspaces.watchRunEnds(signal)),
       list: os.input(workspaceInput).handler(({ input }) => get(input.workspaceId).list()),
       create: os.input(workspaceInput).handler(({ input }) => get(input.workspaceId).create()),
       remove: os

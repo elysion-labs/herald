@@ -45,6 +45,35 @@ function setup() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('工作区', () => {
+  it('提示音设置默认仅直播提醒，保存后重开应用仍生效', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'herald-notifications-'));
+
+    try {
+      const registry = openWorkspaces(directory);
+      const browser = {} as Parameters<typeof createRouter>[1];
+      const { router, dispose } = createRouter(registry, browser);
+      const rpc = createRouterClient(router);
+
+      try {
+        expect(await rpc.settings.notifications()).toEqual({ sound: 'live' });
+        expect(await rpc.settings.saveNotifications({ sound: 'all' })).toEqual({ sound: 'all' });
+      } finally {
+        dispose();
+        registry.dispose();
+      }
+
+      const reopened = openWorkspaces(directory);
+
+      try {
+        expect(reopened.settings.notifications()).toEqual({ sound: 'all' });
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('启动时恢复未提交的删除并清理已删除的目录', () => {
     const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
     const registry = openWorkspaces(directory);

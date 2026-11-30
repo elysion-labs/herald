@@ -76,6 +76,7 @@ import { PlatformIcons } from './live-status.tsx';
 import { MemoryPage, memorySearch } from './memory-page.tsx';
 import { desktopTab, NavigationRail } from './navigation-rail.tsx';
 import type { DesktopTab } from './navigation-rail.tsx';
+import { NotificationSoundListener } from './notification-settings.tsx';
 import { PlatformLoginDialog } from './platform-login-dialog.tsx';
 import { platformAccountKey } from './platform-settings.tsx';
 import {
@@ -1226,6 +1227,7 @@ darkScheme.addEventListener('change', applyTheme);
 
 createRoot(root).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <NotificationSoundListener />
     <RouterProvider router={router} />
   </QueryClientProvider>,
 );
