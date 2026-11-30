@@ -199,7 +199,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
       <RuleRow
         id="rule-gifts"
         label="礼物答谢"
-        description="礼物达到金额、收到醒目留言或上舰时，马上给出答谢话术，不受提醒间隔限制"
+        description="短时间内的达标礼物合并答谢，醒目留言、上舰和大额礼物优先处理，不受常规提醒间隔限制"
         availability={thanks}
         checked={gifts.enabled}
         onCheckedChange={enabled => save({ gifts: { ...gifts, enabled } })}

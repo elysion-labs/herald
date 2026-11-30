@@ -5,7 +5,15 @@ import type { LiveActivity, LivePlatform } from '@herald/live';
 
 import { createHeatState, heatTrigger, recordHeat } from './heat.ts';
 import type { HeatState } from './heat.ts';
-import { entryPriority, giftTrigger, identityOf } from './interactions.ts';
+import {
+  entryPriority,
+  giftItem,
+  identityOf,
+  isEligibleGift,
+  isPriorityGift,
+  mergeGiftActivity,
+} from './interactions.ts';
+import type { GiftActivity } from './interactions.ts';
 import type { AssistantSettings, EntryViewer, ReminderTrigger } from './settings.ts';
 
 /** 调度需要的弹幕字段。 */
@@ -60,9 +68,17 @@ interface QueuedEntry {
   queuedAt: number;
 }
 
+interface GiftBatch {
+  items: Map<string | symbol, GiftActivity>;
+  eventKeys: Set<string>;
+  dueAt: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 interface WorkspaceState {
   /** 助手会话运行中时暂存的最新一条提醒，空闲后再发。 */
   pending?: ReminderTrigger;
+  gifts?: GiftBatch;
   /** 冷场计时的起点：最近一条弹幕或打开会话的时刻。 */
   quietSince: number;
   silenceFired: boolean;
@@ -79,6 +95,8 @@ interface WorkspaceState {
 }
 
 const tickInterval = 5000;
+const giftWindow = 8000;
+const priorityGiftWindow = 2000;
 /** 主播最后一次输入后这么久内，非紧急提醒先暂存。 */
 const typingHold = 8000;
 const entryQueueLimit = 5;
@@ -86,7 +104,7 @@ const entryMaxAge = 2 * 60_000;
 
 /**
  * 弹幕自动提醒的调度：规则触发（冷场、有记忆的观众、关注词）与定时批量分析。
- * 只发给当前工作区的助手会话。进场独立排队合并，其他提醒暂存最新一条。
+ * 只发给当前工作区的助手会话。进场和答谢独立合并，其他提醒暂存最新一条。
  */
 export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
   const events = new EventEmitter<{ event: [AssistantEvent<Turns>] }>();
@@ -101,6 +119,7 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     const id = host.activeConversation();
 
     if (id !== activeId || !state) {
+      clearTimeout(state?.gifts?.timer);
       const now = Date.now();
       activeId = id;
       state = {
@@ -126,19 +145,17 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
   const isCooling = (now: number, cooldownSeconds: number) =>
     now - state.lastTriggerAt < cooldownSeconds * 1000;
 
-  /** urgent：答谢等时效性强的提醒，不受全局提醒间隔限制。 */
-  function fire(trigger: ReminderTrigger, urgent = false) {
+  function fire(trigger: ReminderTrigger) {
     const conversationId = syncSession();
     const now = Date.now();
     const { cooldownSeconds } = host.settings();
-    const cooling = !urgent && isCooling(now, cooldownSeconds);
 
-    if (!conversationId || cooling) {
+    if (!conversationId || isCooling(now, cooldownSeconds)) {
       return false;
     }
 
     // 会话正在回复或主播正在输入时只保留最新一条，之后补发；冷场提醒过时就没有意义，直接丢弃。
-    if (host.isRunning(conversationId) || (!urgent && typing(conversationId))) {
+    if (host.isRunning(conversationId) || typing(conversationId)) {
       if (trigger.kind !== 'silence') {
         state.pending = trigger;
       }
@@ -377,6 +394,89 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     startReminder(conversationId, { kind: 'entry', viewers }, now);
   }
 
+  function checkActiveGifts() {
+    const conversationId = syncSession();
+
+    if (conversationId) {
+      checkGifts(conversationId, Date.now());
+    }
+  }
+
+  function queueGift(activity: GiftActivity) {
+    const now = Date.now();
+    state.gifts ??= {
+      items: new Map(),
+      eventKeys: new Set(),
+      dueAt: now + giftWindow,
+      timer: setTimeout(checkActiveGifts, giftWindow),
+    };
+
+    const batch = state.gifts;
+    const scope = [activity.platform, activity.roomId];
+
+    if (activity.key) {
+      const key = JSON.stringify([...scope, activity.kind, activity.key]);
+
+      if (batch.eventKeys.has(key)) {
+        return;
+      }
+
+      batch.eventKeys.add(key);
+    }
+
+    // 缺少 UID 时保留独立条目，避免把同名观众的礼物算给同一个人。
+    const key =
+      activity.kind === 'gift' && activity.viewer.id
+        ? JSON.stringify([...scope, activity.viewer.id, activity.giftName])
+        : Symbol();
+
+    const item = mergeGiftActivity(batch.items.get(key), activity);
+    batch.items.set(key, item);
+
+    // 高价值互动只会提前当前批次的截止时间，后续事件不会拉长窗口。
+    if (isPriorityGift(item) && now + priorityGiftWindow < batch.dueAt) {
+      clearTimeout(batch.timer);
+      batch.dueAt = now + priorityGiftWindow;
+      batch.timer = setTimeout(checkActiveGifts, priorityGiftWindow);
+    }
+  }
+
+  function takeGifts(): ReminderTrigger | undefined {
+    const batch = state?.gifts;
+
+    if (!batch) {
+      return;
+    }
+
+    clearTimeout(batch.timer);
+    state.gifts = undefined;
+
+    const settings = host.settings().gifts;
+
+    const items = [...batch.items.values()]
+      .filter(item => isEligibleGift(item, settings))
+      .sort((a, b) => Number(isPriorityGift(b)) - Number(isPriorityGift(a)))
+      .map(giftItem);
+
+    return items.length ? { kind: 'gift', items } : undefined;
+  }
+
+  function checkGifts(conversationId: string, now: number) {
+    if (!state.gifts || now < state.gifts.dueAt || host.isRunning(conversationId)) {
+      return false;
+    }
+
+    const trigger = takeGifts();
+
+    if (!trigger) {
+      return false;
+    }
+
+    startReminder(conversationId, trigger, now);
+
+    return true;
+  }
+
   /** 互动事件只在已开播的场次里处理。 */
   function onActivity(activity: LiveActivity) {
     const { kind, platform } = activity;
@@ -397,10 +497,8 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
       return;
     }
 
-    const trigger = giftTrigger(activity, config.gifts);
-
-    if (trigger) {
-      fire(trigger, true);
+    if (isEligibleGift(activity, config.gifts)) {
+      queueGift(activity);
     }
   }
 
@@ -437,18 +535,18 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
 
   function tick() {
     const conversationId = syncSession();
+    const now = Date.now();
 
-    if (!conversationId || !host.roomConnected()) {
+    if (!conversationId || checkGifts(conversationId, now) || !host.roomConnected()) {
       return;
     }
 
     if (state.pending && !host.isRunning(conversationId) && !typing(conversationId)) {
-      if (fire(state.pending, state.pending.kind === 'gift')) {
+      if (fire(state.pending)) {
         return;
       }
     }
 
-    const now = Date.now();
     const config = host.settings();
 
     if (supports(host.platforms(), 'danmaku')) {
@@ -464,22 +562,29 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
   const unsubscribeActivity = host.onActivity(onActivity);
   const timer = setInterval(tick, tickInterval);
 
+  /** 开播推荐和下播前的提醒等待会话空闲，最多等两分钟。 */
+  async function run(conversationId: string, trigger: ReminderTrigger) {
+    const deadline = Date.now() + 2 * 60_000;
+
+    while (!lifetime.signal.aborted && host.isRunning(conversationId) && Date.now() < deadline) {
+      await new Promise(resolve => {
+        setTimeout(resolve, 1000);
+      });
+    }
+
+    if (!lifetime.signal.aborted) {
+      await deliver(conversationId, trigger);
+    }
+  }
+
   return {
-    /**
-     * 立即在指定会话处理一次提醒（开播推荐、下播复盘），不受冷却限制；
-     * 会话正在回复时等它空闲（最多 2 分钟）。返回时这次提醒已经处理完。
-     */
-    async run(conversationId: string, trigger: ReminderTrigger) {
-      const deadline = Date.now() + 2 * 60_000;
+    run,
+    /** 下播关闭事件入口后，交付本场还没发出的答谢。 */
+    async flushGifts(conversationId: string) {
+      const trigger = conversationId === activeId ? takeGifts() : undefined;
 
-      while (!lifetime.signal.aborted && host.isRunning(conversationId) && Date.now() < deadline) {
-        await new Promise(resolve => {
-          setTimeout(resolve, 1000);
-        });
-      }
-
-      if (!lifetime.signal.aborted) {
-        await deliver(conversationId, trigger);
+      if (trigger) {
+        await run(conversationId, trigger);
       }
     },
     /** 主播正在助手会话里输入。 */
@@ -510,6 +615,7 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     dispose() {
       lifetime.abort();
       clearInterval(timer);
+      clearTimeout(state?.gifts?.timer);
       unsubscribe();
       unsubscribeActivity();
     },
