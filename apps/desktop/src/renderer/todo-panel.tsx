@@ -107,45 +107,70 @@ function TodoItem({
   const created = new Date(record.createdAt);
 
   return (
-    <li className="todo-item" data-done={done || undefined}>
+    <li>
       <button
         type="button"
-        className="todo-check"
+        className="todo-item"
+        data-done={done || undefined}
         aria-label={done ? `撤销完成：${record.fact}` : `标记完成：${record.fact}`}
+        title={done ? '撤销完成' : '标记完成'}
         disabled={busy}
         onClick={onToggle}
       >
-        {done ? <CircleCheck /> : <Circle />}
+        <span className="todo-check" aria-hidden="true">
+          {done ? <CircleCheck /> : <Circle />}
+        </span>
+        <span className="grid min-w-0 gap-0.5">
+          <span className="todo-fact">{record.fact}</span>
+          <span className="text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]">
+            <TodoOwner record={record} />
+            <time dateTime={created.toISOString()} className="shrink-0 tabular-nums">
+              {created.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}
+            </time>
+          </span>
+        </span>
+        {done && <Undo2 className="todo-undo" aria-hidden="true" />}
       </button>
-      <div className="grid min-w-0 gap-0.5">
-        <p className="todo-fact text-[13px] leading-snug">{record.fact}</p>
-        <p className="text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]">
-          <TodoOwner record={record} />
-          <time dateTime={created.toISOString()} className="shrink-0 tabular-nums">
-            {created.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}
-          </time>
-        </p>
-      </div>
-      {done && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="text-muted-foreground"
-          aria-label="撤销"
-          title="撤销"
-          disabled={busy}
-          onClick={onToggle}
-        >
-          <Undo2 />
-        </Button>
-      )}
     </li>
   );
 }
 
+function TodoStatus({
+  pending,
+  error,
+  empty,
+}: {
+  pending: boolean;
+  error?: Error | null;
+  empty: boolean;
+}) {
+  if (error) {
+    return (
+      <p role="alert" className="text-destructive px-2.5 py-2 text-xs">
+        {error.message}
+      </p>
+    );
+  }
+
+  if (pending) {
+    return (
+      <p role="status" className="text-muted-foreground px-2.5 py-2 text-xs">
+        正在读取待办…
+      </p>
+    );
+  }
+
+  return empty ? (
+    <div className="text-muted-foreground grid justify-items-center gap-1.5 px-3 pt-4 pb-5 text-xs">
+      <CircleCheck className="size-5 opacity-60" aria-hidden="true" />
+      没有未完成的待办
+    </div>
+  ) : null;
+}
+
 /**
  * 直播中快速处理待办的悬浮面板：列出所有范围里未完成的待办，点一下标记完成。
- * 本次打开期间完成的条目留在列表底部，方便撤销误点。
+ * 本次打开期间完成的条目归到「刚完成」，再点一下即可撤销误点。
  */
 export function TodoPanel({ onClose }: { onClose: () => void }) {
   const { open, error, pending } = useTodos(true);
@@ -166,15 +191,20 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
   const shown = open.filter(record => !finished.some(item => item.id === record.id));
 
   return (
-    <section id="live-todos" className="todo-float" aria-label="待办">
-      <header className="border-border flex h-9 shrink-0 items-center gap-2 border-b px-3">
-        <ListTodo className="text-muted-foreground size-4" aria-hidden="true" />
-        <h2 className="text-[13px] font-medium">待办</h2>
-        <span className="text-muted-foreground text-[11px] tabular-nums">{shown.length}</span>
+    <section
+      id="live-todos"
+      className="floating-surface todo-float animate-in fade-in-0 zoom-in-95 slide-in-from-top-2 duration-100"
+      aria-label="待办"
+    >
+      <header className="flex items-center gap-1.5 py-1 pr-1 pl-3">
+        <h2 className="text-muted-foreground text-xs font-medium">待办</h2>
+        {shown.length > 0 && (
+          <span className="text-muted-foreground/70 text-xs tabular-nums">{shown.length}</span>
+        )}
         <Button
           variant="ghost"
           size="icon-xs"
-          className="text-muted-foreground ml-auto"
+          className="text-muted-foreground ml-auto rounded-md"
           aria-label="隐藏待办"
           title="隐藏待办"
           onClick={onClose}
@@ -182,45 +212,41 @@ export function TodoPanel({ onClose }: { onClose: () => void }) {
           <X />
         </Button>
       </header>
-      <div className="min-h-0 overflow-y-auto p-1.5">
-        {pending && !open.length && (
-          <p role="status" className="text-muted-foreground px-2 py-3 text-xs">
-            正在读取待办…
-          </p>
+      <div className="min-h-0 overflow-y-auto px-1 pb-1">
+        <TodoStatus
+          pending={pending && !open.length}
+          error={error ?? complete.error}
+          empty={!shown.length && !finished.length}
+        />
+        {shown.length > 0 && (
+          <ul className="grid gap-px">
+            {shown.map(record => (
+              <TodoItem
+                key={record.id}
+                record={record}
+                done={false}
+                busy={complete.isPending}
+                onToggle={() => toggle(record, true)}
+              />
+            ))}
+          </ul>
         )}
-        {error && (
-          <p role="alert" className="text-destructive px-2 py-3 text-xs">
-            {error.message}
-          </p>
+        {finished.length > 0 && (
+          <>
+            <h3 className="text-muted-foreground/70 px-2.5 pt-2 pb-1 text-[11px]">刚完成</h3>
+            <ul className="grid gap-px">
+              {finished.map(record => (
+                <TodoItem
+                  key={record.id}
+                  record={record}
+                  done
+                  busy={complete.isPending}
+                  onToggle={() => toggle(record, false)}
+                />
+              ))}
+            </ul>
+          </>
         )}
-        {complete.error && (
-          <p role="alert" className="text-destructive px-2 py-1 text-xs">
-            {complete.error.message}
-          </p>
-        )}
-        {!pending && !shown.length && !finished.length && (
-          <p className="text-muted-foreground px-2 py-3 text-xs">没有未完成的待办</p>
-        )}
-        <ul className="grid gap-px">
-          {shown.map(record => (
-            <TodoItem
-              key={record.id}
-              record={record}
-              done={false}
-              busy={complete.isPending}
-              onToggle={() => toggle(record, true)}
-            />
-          ))}
-          {finished.map(record => (
-            <TodoItem
-              key={record.id}
-              record={record}
-              done
-              busy={complete.isPending}
-              onToggle={() => toggle(record, false)}
-            />
-          ))}
-        </ul>
       </div>
     </section>
   );
