@@ -1222,6 +1222,28 @@ a:focus-visible {
   text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
   text-underline-offset: 3px;
 }
+.release-notes .markstream-react {
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.release-notes .heading-node {
+  margin-block: 1em 0.45em;
+  font-weight: 600;
+}
+.release-notes .heading-2 {
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  padding-bottom: 0.35em;
+}
+.release-notes img {
+  max-width: 100%;
+  height: auto;
+}
+.release-notes :is(.table-node-wrapper, pre) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
 .error {
   color: var(--destructive);
   font-size: 0.82rem;

@@ -6,6 +6,7 @@ import type { LivePlatform } from '@herald/live';
 import { assistantSettings } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
+import { shell } from 'electron';
 import { z } from 'zod';
 
 import { agentSettings } from '../shared/agent-settings.ts';
@@ -298,6 +299,9 @@ export function createRouter(
         .input(agentSettings.partial())
         .handler(({ input }) => settings.saveAgent(input)),
       openAgentDir: os.handler(() => settings.openAgentDir()),
+    },
+    app: {
+      openExternal: os.input(z.httpUrl()).handler(({ input }) => shell.openExternal(input)),
     },
     models: {
       state: os.handler(() => models.state()),
