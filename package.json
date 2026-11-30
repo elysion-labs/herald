@@ -5,12 +5,15 @@
   "type": "module",
   "scripts": {
     "build": "vp run desktop#build",
+    "changeset": "changeset",
     "dev": "vp run desktop#dev",
     "prepare": "vp config",
-    "ready": "vp check && vp test run --passWithNoTests && vp run desktop#build"
+    "ready": "vp check && vp test run --passWithNoTests && vp run desktop#build",
+    "version": "changeset version && vp fmt apps/desktop/CHANGELOG.md"
   },
   "devDependencies": {
     "@byc/vp-config": "catalog:",
+    "@changesets/cli": "catalog:",
     "@stylistic/eslint-plugin": "catalog:",
     "vite-plus": "catalog:"
   },

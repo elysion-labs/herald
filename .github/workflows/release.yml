@@ -1,0 +1,131 @@
+name: Release Desktop
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop-version: ${{ steps.version.outputs.desktop-version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Detect merged desktop version
+        id: version
+        shell: bash
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          version=$(jq -r .version apps/desktop/package.json)
+          previous=0.0.0
+          if git cat-file -e "${PREVIOUS_SHA}:apps/desktop/package.json" 2>/dev/null; then
+            previous=$(git show "${PREVIOUS_SHA}:apps/desktop/package.json" | jq -r .version)
+          fi
+          if [[ "$version" != '0.0.0' && "$version" != "$previous" ]]; then
+            printf 'desktop-version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          fi
+
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: changeset-release-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          version: '1.8.0'
+          node-version: '24'
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - name: Update the version PR
+        uses: changesets/action@v2
+        with:
+          version-script: vp run version
+          pr-title: 'chore(release): version desktop'
+          commit-message: 'chore(release): version desktop'
+          create-github-releases: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: detect
+    if: needs.detect.outputs.desktop-version != ''
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency:
+      group: desktop-release-${{ needs.detect.outputs.desktop-version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      DESKTOP_VERSION: ${{ needs.detect.outputs.desktop-version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          version: '1.8.0'
+          node-version: '24'
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
+      - run: vp check
+      - run: vp test run
+      - run: vp run desktop#build:win
+      - name: Publish Windows assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = $env:DESKTOP_VERSION
+          $tag = "v$version"
+          $base = "apps/desktop/dist/windows/Herald-$version-win-x64"
+          $assets = @("$base-portable.exe", "$base-setup.exe", "$base.zip")
+          foreach ($asset in $assets) {
+            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) {
+              throw "Missing release asset $asset"
+            }
+          }
+
+          $changelog = Get-Content -LiteralPath 'apps/desktop/CHANGELOG.md' -Raw
+          $section = [regex]::Match($changelog, "(?ms)^## $([regex]::Escape($version))\r?\n(.*?)(?=^## |\z)")
+          if (!$section.Success) {
+            throw "Missing changelog for $tag"
+          }
+          $notes = Join-Path $env:RUNNER_TEMP 'herald-release-notes.md'
+          Set-Content -LiteralPath $notes -Value $section.Groups[1].Value.Trim() -Encoding utf8
+
+          $release = gh release view $tag --json isDraft,targetCommitish 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $release = $release | ConvertFrom-Json
+            if (!$release.isDraft) { exit 0 }
+            if ($release.targetCommitish -ne $env:GITHUB_SHA) {
+              throw "Existing draft $tag targets a different commit"
+            }
+          } else {
+            $flags = @()
+            if ($version.Contains('-')) { $flags = @('--prerelease') }
+            gh release create $tag --draft --target $env:GITHUB_SHA --title "Herald $tag" --notes-file $notes @flags
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $tag --draft=false
+          exit $LASTEXITCODE

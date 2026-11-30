@@ -6,7 +6,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "build": "vld build",
-    "build:win": "vld build && electron-builder --win nsis --x64 --publish never",
+    "build:win": "vld build && electron-builder --win --x64 --publish never",
     "db:generate": "drizzle-kit generate",
     "dev": "vld dev",
     "prepare": "install-electron",

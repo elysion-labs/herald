@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@3.0.0/schema.json",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "baseBranch": "main",
+  "privatePackages": { "version": true, "tag": false },
+  "ignore": [
+    "@herald/agent",
+    "@herald/browser-tool",
+    "@herald/danmaku",
+    "@herald/history-tool",
+    "@herald/live",
+    "@herald/live-assistant",
+    "@herald/memory-tool",
+    "@herald/skill-tool"
+  ]
+}

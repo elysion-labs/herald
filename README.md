@@ -16,7 +16,7 @@
 直播时，主播要一边说话，一边看弹幕、辨认熟悉的观众，还要留意什么时候该接话。Herald 在场外接收弹幕，帮主播记住观众和说过的约定。主播可以随时提问，助手也会在值得回应时给出提醒。
 
 > [!NOTE]
-> Herald 尚未发布。当前提供 Electron 桌面端，支持 B 站和抖音直播间。
+> Herald 目前处于 Beta 阶段，支持 B 站和抖音直播间。Windows x64 构建见 [GitHub Releases](https://github.com/elysion-labs/herald/releases)。
 
 ## 现在可以做什么？
 
@@ -172,4 +172,12 @@ vp run build
 
 `vp run ready` 一次执行检查、测试和桌面构建。修改数据库 schema 后，用 `vp run desktop#db:generate` 生成迁移。迁移文件位于 `apps/desktop/drizzle/`。
 
-在 Windows 上运行 `vp run desktop#build:win` 生成 x64 安装包。安装包位于 `apps/desktop/dist/windows/`。
+在 Windows 上运行 `vp run desktop#build:win` 生成 x64 便携版 EXE、NSIS 安装器和 ZIP 压缩包，产物位于 `apps/desktop/dist/windows/`。
+
+## 发版
+
+每次 push 和 PR 都会运行检查、测试和桌面构建。涉及桌面发版的改动用 `vp run changeset` 添加一条记录，选择 `desktop`。记录合入 `main` 后，Changesets 会创建或更新版本 PR。合并版本 PR 后，发布任务会重新检查和测试，再把三个 Windows 产物上传到 [GitHub Releases](https://github.com/elysion-labs/herald/releases)。
+
+准备发布 Beta 时，运行 `vp run changeset pre enter beta`，将生成的状态和发版记录一并提交。准备发布正式版时，运行 `vp run changeset pre exit` 并提交状态变更，再通过版本 PR 发版。
+
+在 GitHub 仓库的 **Settings → Actions → General** 启用 **Allow GitHub Actions to create and approve pull requests**。由 `GITHUB_TOKEN` 创建或更新的版本 PR 需要在 PR 页面批准运行检查。

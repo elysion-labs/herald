@@ -14,9 +14,13 @@ files:
 win:
   executableName: Herald
   icon: resources/herald-app-icon.png
+  target: [nsis, portable, zip]
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
 nsis:
-  artifactName: ${productName}-${version}-setup.${ext}
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
 npmRebuild: false
