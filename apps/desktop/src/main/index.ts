@@ -9,6 +9,8 @@ import { attachLoginPortals, migrateWebLogin } from './login.ts';
 import { createRouter } from './router.ts';
 import { openWorkspaces } from './workspaces.ts';
 
+const appId = 'com.elysionjs.herald';
+
 function windowColors() {
   return nativeTheme.shouldUseDarkColors
     ? { color: '#0a0a0b', symbolColor: '#f4f4f5' }
@@ -17,6 +19,11 @@ function windowColors() {
 
 async function start() {
   await app.whenReady();
+
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(appId);
+  }
+
   Menu.setApplicationMenu(null);
 
   const directory = app.getPath('userData');
@@ -29,6 +36,7 @@ async function start() {
 
     const window = new BrowserWindow({
       title: 'Herald',
+      icon: join(app.getAppPath(), 'resources/herald-app-icon.png'),
       width: 1440,
       height: 920,
       minWidth: 900,

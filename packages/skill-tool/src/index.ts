@@ -15,7 +15,7 @@ const bundledSkills = [
 export function bundledSkillPaths(enabled: readonly string[] = bundledSkills) {
   return bundledSkills
     .filter(name => enabled.includes(name))
-    .map(name => fileURLToPath(new URL(`../skills/${name}/SKILL.md`, import.meta.url)));
+    .map(name => fileURLToPath(import.meta.resolve(`@herald/skill-tool/skills/${name}/SKILL.md`)));
 }
 
 type LiveSkill = Pick<Skill, 'name' | 'filePath' | 'baseDir'>;

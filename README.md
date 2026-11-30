@@ -171,3 +171,5 @@ vp run build
 ```
 
 `vp run ready` 一次执行检查、测试和桌面构建。修改数据库 schema 后，用 `vp run desktop#db:generate` 生成迁移。迁移文件位于 `apps/desktop/drizzle/`。
+
+在 Windows 上运行 `vp run desktop#build:win` 生成 x64 安装包。安装包位于 `apps/desktop/dist/windows/`。

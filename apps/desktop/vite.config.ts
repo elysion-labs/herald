@@ -7,6 +7,8 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite-plus';
 
+import desktopPackage from './package.json' with { type: 'json' };
+
 const devCsp: Plugin = {
   name: 'herald:dev-csp',
   apply: 'serve',
@@ -43,7 +45,15 @@ const devCsp: Plugin = {
 export default defineConfig(
   {
     veldora: {
-      main: {},
+      main: {
+        build: {
+          externalizeDeps: {
+            exclude: Object.keys(desktopPackage.dependencies).filter(name =>
+              name.startsWith('@herald/'),
+            ),
+          },
+        },
+      },
       preload: {
         build: { rolldownOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
       },
