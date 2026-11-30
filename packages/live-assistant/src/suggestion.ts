@@ -8,6 +8,15 @@ export interface SuggestionItem {
   line: string;
   /** 为什么这么说，一句话。 */
   reason?: string;
+  /** 话题来源网页（热榜条目、视频、新闻等），主播点开可以核对。 */
+  url?: string;
+}
+
+/** 只接受 http(s) 链接，避免卡片里出现 javascript: 之类的地址。 */
+function link(value: unknown) {
+  const url = typeof value === 'string' ? URL.parse(value.trim()) : null;
+
+  return url && /^https?:$/.test(url.protocol) ? url.href : undefined;
 }
 
 export interface Suggestion {
@@ -48,7 +57,12 @@ export function parseSuggestion(inputs: readonly string[]): Suggestion | undefin
       const line = text(entry.line);
 
       if (line) {
-        items.push({ target: text(entry.target), line, reason: text(entry.reason) });
+        items.push({
+          target: text(entry.target),
+          line,
+          reason: text(entry.reason),
+          url: link(entry.url),
+        });
       }
     }
 

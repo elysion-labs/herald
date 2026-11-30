@@ -89,7 +89,7 @@ function deliveryRule(trigger: ReminderTrigger) {
     return '在正文里直接给出简短回应，仅提供当前上下文支持的信息。';
   }
 
-  const tool = `用 ${suggestToolName} 工具提交给主播：每条写对象（target）、一句可以直接说出口的话（line）和一句理由（reason），需要兑现的【待办】写在 note。主播只看得到工具里的内容，不要再用正文重复。`;
+  const tool = `用 ${suggestToolName} 工具提交给主播：每条写对象（target）、一句可以直接说出口的话（line）和一句理由（reason），话题来自热榜、视频或新闻等网页时附上来源链接（url），需要兑现的【待办】写在 note。主播只看得到工具里的内容，不要再用正文重复。`;
 
   if (trigger.kind === 'liveEnd') {
     return '复盘直接写给主播看，条理清楚。';

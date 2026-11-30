@@ -45,3 +45,21 @@ it('提醒要求通过 suggest 提交，下播复盘仍写正文', () => {
   expect(liveEnd).toContain('复盘直接写给主播看');
   expect(liveEnd).toContain(`用 suggest 提交下一场`);
 });
+
+it('keeps http source links and drops unsafe ones', () => {
+  const suggestion = parseSuggestion([
+    JSON.stringify({
+      items: [
+        { target: '热榜', line: '聊聊热榜', url: 'https://www.douyin.com/hot/1' },
+        { line: '别点', url: 'javascript:alert(1)' },
+        { line: '坏链接', url: 'not a url' },
+      ],
+    }),
+  ]);
+
+  expect(suggestion?.items.map(item => item.url)).toEqual([
+    'https://www.douyin.com/hot/1',
+    undefined,
+    undefined,
+  ]);
+});

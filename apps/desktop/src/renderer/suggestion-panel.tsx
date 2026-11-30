@@ -2,7 +2,16 @@ import { describeTrigger, reminderPlatform } from '@herald/live-assistant/settin
 import type { Suggestion } from '@herald/live-assistant/suggestion';
 import { useMutation } from '@tanstack/react-query';
 import BellRing from 'kubai-icons-react/icons/bell-ring';
-import { Check, ChevronDown, CircleAlert, Copy, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  ExternalLink,
+  ThumbsDown,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -55,6 +64,24 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
+/** 话题来源：在工作台内置浏览器打开，主播可以核对热榜、视频或新闻原文。 */
+function SourceLink({ url, label }: { url: string; label?: string }) {
+  const { id: workspaceId } = useWorkspace();
+  const text = label ?? new URL(url).hostname;
+
+  return (
+    <button
+      type="button"
+      className="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 justify-self-start text-left text-xs font-medium underline-offset-2 hover:underline"
+      title={url}
+      onClick={() => void rpc.browser.openTab({ workspaceId, url })}
+    >
+      <span className="truncate">{text}</span>
+      <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+    </button>
+  );
+}
+
 /**
  * 话术列表：对象、一句可以直接说的话、一行理由。
  * 卡片里传入 onAdopt 时每条都能单独采纳；聊天记录里只能复制。
@@ -81,10 +108,14 @@ export function SuggestionLines({
               data-adopted={adopted === index || undefined}
             >
               <div className="grid min-w-0 flex-1 gap-0.5">
-                {item.target && (
-                  <p className="text-muted-foreground truncate text-xs font-medium">
-                    {item.target}
-                  </p>
+                {item.url ? (
+                  <SourceLink url={item.url} label={item.target} />
+                ) : (
+                  item.target && (
+                    <p className="text-muted-foreground truncate text-xs font-medium">
+                      {item.target}
+                    </p>
+                  )
                 )}
                 <p className="text-foreground text-sm leading-relaxed">{item.line}</p>
                 {item.reason && (

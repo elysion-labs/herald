@@ -15,6 +15,13 @@ const item = Type.Object({
     description: '主播可以直接说出口的一句话，口语、自然',
   }),
   reason: Type.Optional(Type.String({ maxLength: 80, description: '一句话说明为什么这么说' })),
+  url: Type.Optional(
+    Type.String({
+      maxLength: 500,
+      description:
+        '话题来自网页时（热榜条目、视频、新闻等）填写来源链接，用浏览器实际打开过的地址，不要编造',
+    }),
+  ),
 });
 
 const note = Type.String({ maxLength: 200, description: '需要主播留意的事' });
