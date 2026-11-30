@@ -1,4 +1,6 @@
-<h1 align="center">Herald</h1>
+<h1 align="center">
+  <img src="docs/assets/herald-beta-banner.png" alt="Herald Beta" width="100%" />
+</h1>
 
 <p align="center">看弹幕、记住观众、适时提醒主播的桌面 AI 助手。</p>
 
