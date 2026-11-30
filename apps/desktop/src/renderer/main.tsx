@@ -73,7 +73,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 
 import { attachmentPattern } from '../shared/attachments.ts';
-import { LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
+import { liveActionKey, LiveControl } from './assistant-mode.tsx';
 import type { Conversation } from './assistant-mode.tsx';
 import { AssistantSettingsChangeCard } from './assistant-settings-change-card.tsx';
 import { BrowserPane } from './browser-pane.tsx';
@@ -107,6 +107,7 @@ import { keepSubscribed } from './subscription.ts';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import { VersionInfo } from './version-info.tsx';
+import { VoiceCaptureProvider } from './voice-capture.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -577,8 +578,6 @@ function ConversationBody({
   conversation: Conversation;
   showDanmakuToggle?: boolean;
 }) {
-  const awaitingLive = conversation.mode === 'assistant' && conversation.liveStartedAt === null;
-
   return (
     <main className="flex h-full min-w-0 flex-col" aria-label="会话内容">
       {showDanmakuToggle && <DanmakuToggle />}
@@ -587,11 +586,7 @@ function ConversationBody({
         isAssistant={conversation.mode === 'assistant'}
       />
       <div className="relative min-h-0 flex-1">
-        <ChatSession
-          key={conversation.id}
-          conversation={conversation}
-          awaitingLive={awaitingLive}
-        />
+        <ChatSession key={conversation.id} conversation={conversation} />
       </div>
     </main>
   );
@@ -1052,18 +1047,6 @@ function ChatTranscript({
   );
 }
 
-function StartLivePrompt() {
-  const create = useCreateConversation();
-
-  return (
-    <StartLiveOverlay
-      onPrepare={() => create.mutate()}
-      preparing={create.isPending}
-      prepareError={create.error?.message}
-    />
-  );
-}
-
 function useComposerPlacement(
   body: React.RefObject<HTMLDivElement | null>,
   composer: React.RefObject<HTMLDivElement | null>,
@@ -1114,13 +1097,7 @@ function useComposerPlacement(
   }, [body, composer, centered]);
 }
 
-function ChatSession({
-  conversation,
-  awaitingLive,
-}: {
-  conversation: Conversation;
-  awaitingLive: boolean;
-}) {
+function ChatSession({ conversation }: { conversation: Conversation }) {
   const { id } = conversation;
   const { id: workspaceId } = useWorkspace();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1175,7 +1152,7 @@ function ChatSession({
     },
   });
 
-  const centered = !awaitingLive && history.data?.length === 0 && !send.isPending && !reminder;
+  const centered = history.data?.length === 0 && !send.isPending && !reminder;
 
   const busy = send.isPending || compacting;
 
@@ -1191,8 +1168,7 @@ function ChatSession({
           replies={replies}
           reminder={reminder}
         />
-        {awaitingLive && <StartLivePrompt />}
-        <div ref={composer} className="chat-composer" data-centered={centered} inert={awaitingLive}>
+        <div ref={composer} className="chat-composer" data-centered={centered}>
           {centered && <h2 className="chat-welcome">今天想聊点什么？</h2>}
           <ChatComposer
             id={id}
@@ -1219,6 +1195,30 @@ function SettingsRoutePage() {
   const { section } = settingsRoute.useSearch();
 
   return <SettingsPage section={section} openLogin={openLogin} />;
+}
+
+function WorkspaceDesktop({ switcher }: { switcher: React.ReactNode }) {
+  const { id } = useWorkspace();
+  const { data } = useConversations();
+  const assistant = data?.find(item => item.mode === 'assistant');
+
+  const liveVisible = useLocation({
+    select: location => desktopTab(location.pathname) === '/live',
+  });
+
+  const ending = useIsMutating({ mutationKey: [...liveActionKey(id), 'end'] }) > 0;
+
+  return (
+    <VoiceCaptureProvider
+      workspaceId={id}
+      id={assistant?.id}
+      liveStartedAt={assistant?.liveStartedAt ?? null}
+      visible={liveVisible}
+      ending={ending}
+    >
+      <WorkspaceShell switcher={switcher} />
+    </VoiceCaptureProvider>
+  );
 }
 
 function WorkspaceRoot() {
@@ -1275,7 +1275,7 @@ function WorkspaceRoot() {
     <VersionInfo>
       <WorkspaceContext value={active}>
         <ReminderProvider key={active.id}>
-          <WorkspaceShell switcher={switcher} />
+          <WorkspaceDesktop switcher={switcher} />
         </ReminderProvider>
       </WorkspaceContext>
     </VersionInfo>

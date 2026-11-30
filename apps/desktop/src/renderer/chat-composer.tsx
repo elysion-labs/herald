@@ -346,7 +346,7 @@ export function ChatComposer({
             onCompact={() => void compactSession()}
           />
           <ChatModelControls id={id} disabled={frozen} side={popupSide} />
-          <VoiceCaptureControl enabled={isAssistant} workspaceId={workspaceId} id={id} />
+          <VoiceCaptureControl enabled={isAssistant} />
           <div className="ml-auto flex items-center gap-1">
             <ContextUsage
               id={id}
