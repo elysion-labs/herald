@@ -1,7 +1,7 @@
 import type { LivePlatform } from '@herald/live';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronDown, SquareSlash, Zap } from 'lucide-react';
+import { ChevronDown, LoaderCircle, Shrink, SquareSlash, Zap } from 'lucide-react';
 
 import {
   DropdownMenu,
@@ -77,19 +77,25 @@ function ProfileItem({
   );
 }
 
-/** 输入框里的指令：一键分析主播资料并整理成通用记忆、总结当前直播。 */
+/** 输入框里的指令，包括会话压缩、主播资料分析和直播总结。 */
 export function ComposerCommands({
   conversation,
   disabled,
+  compacting,
+  compactDisabled,
   side,
   onProblem,
   onSend,
+  onCompact,
 }: {
   conversation?: Conversation;
   disabled: boolean;
+  compacting: boolean;
+  compactDisabled: boolean;
   side: 'top' | 'bottom';
   onProblem: (message: string) => void;
   onSend: (text: string) => Promise<unknown>;
+  onCompact: () => void;
 }) {
   const { id: workspaceId } = useWorkspace();
   const { data: rooms } = useRooms();
@@ -126,8 +132,8 @@ export function ComposerCommands({
           className="composer-action"
           disabled={busy}
         >
-          <SquareSlash />
-          指令
+          {compacting ? <LoaderCircle className="animate-spin" /> : <SquareSlash />}
+          <span role="status">{compacting ? '压缩中…' : '指令'}</span>
           <ChevronDown data-icon="inline-end" />
         </InputGroupButton>
       </DropdownMenuTrigger>
@@ -135,6 +141,10 @@ export function ComposerCommands({
         <TooltipProvider delayDuration={520}>
           <DropdownMenuGroup>
             <DropdownMenuLabel>指令</DropdownMenuLabel>
+            <DropdownMenuItem disabled={compactDisabled} onSelect={onCompact}>
+              <Shrink aria-hidden="true" />
+              压缩会话
+            </DropdownMenuItem>
             {targets.map(platform => (
               <ProfileItem
                 key={platform}

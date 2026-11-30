@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { LoaderCircle, Shrink } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { InputGroupButton } from '@/components/ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -116,7 +118,19 @@ function UsageDetails({ usage }: { usage?: Usage }) {
 }
 
 /** 发送按钮旁的上下文占用圆环，悬停查看窗口占用、累计 token 与费用。 */
-export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' }) {
+export function ContextUsage({
+  id,
+  side,
+  compacting,
+  compactDisabled,
+  onCompact,
+}: {
+  id: string;
+  side: 'top' | 'bottom';
+  compacting: boolean;
+  compactDisabled: boolean;
+  onCompact: () => Promise<boolean>;
+}) {
   const { id: workspaceId } = useWorkspace();
 
   const { data } = useQuery({
@@ -128,6 +142,16 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
   const percent = Math.round(ratio * 100);
   const usageLabel = data?.contextTokens === null ? '—' : `${percent}%`;
   const [reason, setReason] = useState<'hover' | 'click'>();
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+
+  function endHover() {
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      setReason(current => (current === 'hover' ? undefined : current));
+    }, 220);
+  }
 
   // 悬停打开、点击也可切换；卡片与其他弹出层同一套样式。
   return (
@@ -145,10 +169,11 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
           }
           onPointerEnter={event => {
             if (event.pointerType === 'mouse') {
+              clearTimeout(hoverTimer.current);
               setReason(current => current ?? 'hover');
             }
           }}
-          onPointerLeave={() => setReason(current => (current === 'hover' ? undefined : current))}
+          onPointerLeave={endHover}
           onClick={event => {
             event.preventDefault();
             setReason(current => (current === 'click' ? undefined : 'click'));
@@ -165,10 +190,30 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
         aria-label="上下文窗口"
         className="w-60 text-xs"
         onOpenAutoFocus={event => event.preventDefault()}
+        onPointerEnter={() => clearTimeout(hoverTimer.current)}
+        onPointerLeave={endHover}
       >
         <div className="grid gap-2">
           <p className="text-sm font-medium">上下文窗口</p>
           <UsageDetails usage={data} />
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="justify-self-start"
+            disabled={compactDisabled}
+            onClick={() => {
+              setReason('click');
+              void onCompact().then(compacted => {
+                if (!compacted) {
+                  setReason(undefined);
+                }
+              });
+            }}
+          >
+            {compacting ? <LoaderCircle className="animate-spin" /> : <Shrink />}
+            {compacting ? '压缩中…' : '立即压缩'}
+          </Button>
         </div>
       </PopoverContent>
     </Popover>
