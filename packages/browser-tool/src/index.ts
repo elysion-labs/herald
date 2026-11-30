@@ -6,6 +6,8 @@ export interface BrowserTab {
   url: string;
   title: string;
   favicon?: string;
+  /** 标签页当前是否在发出声音（静音时也会标记）。 */
+  audible?: boolean;
 }
 
 export interface BrowserContents {

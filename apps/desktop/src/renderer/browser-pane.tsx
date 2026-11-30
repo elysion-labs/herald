@@ -11,6 +11,8 @@ import {
   Minus,
   Plus,
   RotateCw,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -41,6 +43,7 @@ interface BrowserState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  muted: boolean;
   pointerInside: boolean;
 }
 
@@ -52,6 +55,7 @@ const emptyBrowser: BrowserState = {
   loading: false,
   canGoBack: false,
   canGoForward: false,
+  muted: true,
   pointerInside: false,
 };
 
@@ -217,6 +221,12 @@ function BrowserTabList({
                           />
                         )}
                         <span className="browser-tab-title truncate">{title}</span>
+                        {tab.audible && (
+                          <Volume2
+                            className="text-muted-foreground size-3 shrink-0"
+                            aria-label="正在播放声音"
+                          />
+                        )}
                       </TabsTrigger>
                     </TooltipTrigger>
                     <TooltipContent side="top" sideOffset={4} className="break-all">
@@ -696,6 +706,16 @@ function BrowserControls({ state }: { state: BrowserState }) {
           onClick={() => void rpc.browser.reload({ workspaceId })}
         >
           {state.loading ? <LoaderCircle className="animate-spin" /> : <RotateCw />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={state.muted ? '取消网页静音' : '网页静音'}
+          title={state.muted ? '网页已静音，点击恢复声音' : '点击将网页静音'}
+          aria-pressed={state.muted}
+          onClick={() => void rpc.browser.setMuted({ muted: !state.muted })}
+        >
+          {state.muted ? <VolumeX /> : <Volume2 />}
         </Button>
         <form
           className="min-w-0 flex-1"

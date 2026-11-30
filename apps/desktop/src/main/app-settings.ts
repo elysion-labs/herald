@@ -7,6 +7,8 @@ import { z } from 'zod';
 
 import { agentSettings, defaultAgentSettings } from '../shared/agent-settings.ts';
 import type { AgentSettings } from '../shared/agent-settings.ts';
+import { browserSettings, defaultBrowserSettings } from '../shared/browser-settings.ts';
+import type { BrowserSettings } from '../shared/browser-settings.ts';
 import {
   defaultNotificationSettings,
   notificationSettings,
@@ -53,6 +55,7 @@ export function openAppSettings(db: Database, directory: string) {
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
   const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
   const window = entry('window', windowSettings, defaultWindowSettings);
+  const browser = entry('browser', browserSettings, defaultBrowserSettings);
 
   const appearance = entry<z.infer<typeof appearanceSettings>>('appearance', appearanceSettings, {
     theme: 'system',
@@ -73,6 +76,8 @@ export function openAppSettings(db: Database, directory: string) {
   return {
     theme: () => appearance.read().theme,
     saveTheme: (theme: z.infer<typeof themeSource>) => appearance.save({ theme }).theme,
+    browser: () => browser.read(),
+    saveBrowser: (input: Partial<BrowserSettings>) => browser.save(input),
     window: () => window.read(),
     saveWindow: (input: Partial<WindowSettings>) => window.save(input),
     voice: () => voice.read(),

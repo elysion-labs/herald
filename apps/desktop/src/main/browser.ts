@@ -81,7 +81,7 @@ async function captureScreenshot(contents: WebContents) {
   return { mimeType: 'image/png' as const, data: preview.toPNG().toString('base64') };
 }
 
-function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
+function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string, muted: () => boolean) {
   const browserSession = workspaceSession(workspaceId);
   const events = new EventEmitter();
   const tabs = new Map<string, WebContentsView>();
@@ -118,6 +118,7 @@ function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
         id,
         url: webContents.getURL(),
         title: webContents.getTitle(),
+        audible: webContents.isCurrentlyAudible(),
         favicon: favicons.get(id),
       })),
     };
@@ -133,6 +134,7 @@ function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
       canGoBack: contents?.navigationHistory.canGoBack() ?? false,
       canGoForward: contents?.navigationHistory.canGoForward() ?? false,
       open: Boolean(contents),
+      muted: muted(),
       pointerInside,
     };
   }
@@ -313,6 +315,9 @@ function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
     }
 
     const contents = view.webContents;
+    contents.setAudioMuted(muted());
+    // 标签页开始或停止发声时刷新状态，标签上显示正在播放的图标。
+    contents.on('audio-state-changed', changed);
     contents.on('will-frame-navigate', event => {
       if (!event.isMainFrame) {
         return;
@@ -691,6 +696,14 @@ function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
     },
     resize: syncBounds,
     blur: () => setPointerInside(false),
+    /** 静音设置变化后同步到所有已打开的标签页。 */
+    applyMuted() {
+      for (const view of tabs.values()) {
+        view.webContents.setAudioMuted(muted());
+      }
+
+      changed();
+    },
     closePlatform(platform: LivePlatform) {
       for (const [id, view] of tabs) {
         const urls = [view.webContents.getURL(), pendingUrls.get(view)];
@@ -731,7 +744,7 @@ function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
 
 export type WorkspaceBrowser = ReturnType<typeof createWorkspaceBrowser>;
 
-export function createWorkspaceBrowsers(window: BrowserWindow) {
+export function createWorkspaceBrowsers(window: BrowserWindow, options: { muted: () => boolean }) {
   const instances = new Map<string, WorkspaceBrowser>();
   let activeId: string | undefined;
 
@@ -742,7 +755,7 @@ export function createWorkspaceBrowsers(window: BrowserWindow) {
       return existing;
     }
 
-    const browser = createWorkspaceBrowser(window, id);
+    const browser = createWorkspaceBrowser(window, id, options.muted);
     instances.set(id, browser);
 
     return browser;
@@ -780,6 +793,12 @@ export function createWorkspaceBrowsers(window: BrowserWindow) {
     setBounds(id: string, bounds: Rectangle | undefined, pictureInPicture: boolean) {
       if (id === activeId) {
         active()?.setBounds(bounds, pictureInPicture);
+      }
+    },
+    /** 所有工作区共用一个静音设置。 */
+    applyMuted() {
+      for (const browser of instances.values()) {
+        browser.applyMuted();
       }
     },
     closePlatform(id: string, platform: LivePlatform) {

@@ -59,6 +59,16 @@ const electron = vi.hoisted(() => {
 
     enableDeviceEmulation() {}
 
+    audioMuted = false;
+
+    setAudioMuted(muted: boolean) {
+      this.audioMuted = muted;
+    }
+
+    isCurrentlyAudible() {
+      return false;
+    }
+
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
   }
 
@@ -120,7 +130,7 @@ vi.mock('electron', () => electron.module);
 
 const { createWorkspaceBrowsers } = await import('./browser.ts');
 
-function setupBrowsers() {
+function setupBrowsers(muted = () => true) {
   const views = new Set<InstanceType<typeof electron.module.WebContentsView>>();
 
   const window = {
@@ -135,7 +145,7 @@ function setupBrowsers() {
     isFocused: () => false,
   };
 
-  return { browsers: createWorkspaceBrowsers(window as never), views };
+  return { browsers: createWorkspaceBrowsers(window as never, { muted }), views };
 }
 
 function setup() {
@@ -204,6 +214,23 @@ it('切换工作区只显示当前视图，隔离标签和助手工具，删除�
   expect(viewB.webContents.closed).toBe(false);
   expect(views.has(viewA)).toBe(false);
   await expect(watch.next()).resolves.toMatchObject({ done: true });
+  browsers.dispose();
+});
+
+it('新标签页按静音设置打开，切换设置后同步到所有工作区的标签', async () => {
+  let muted = true;
+  const { browsers, views } = setupBrowsers(() => muted);
+
+  for (const id of ['a', 'b']) {
+    const opening = browsers.activate(id).openTab('https://www.bilibili.com/');
+    await settle();
+    await opening;
+  }
+
+  expect([...views].map(view => view.webContents.audioMuted)).toEqual([true, true]);
+  muted = false;
+  browsers.applyMuted();
+  expect([...views].map(view => view.webContents.audioMuted)).toEqual([false, false]);
   browsers.dispose();
 });
 

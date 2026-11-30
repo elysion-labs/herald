@@ -580,6 +580,10 @@ export function createRouter(
         .input(workspaceInput)
         .handler(({ input }) => browser(input.workspaceId).forward()),
       reload: os.input(workspaceInput).handler(({ input }) => browser(input.workspaceId).reload()),
+      setMuted: os.input(z.object({ muted: z.boolean() })).handler(({ input }) => {
+        settings.saveBrowser(input);
+        browsers.applyMuted();
+      }),
       close: os
         .input(workspaceInput.extend({ tabId: z.uuid().optional() }))
         .handler(({ input }) => browser(input.workspaceId).close(input.tabId)),
