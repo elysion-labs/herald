@@ -63,7 +63,7 @@ async function start() {
     nativeTheme.on('updated', updateColors);
     attachLoginPortals(contents, workspaces.list);
     const browsers = createWorkspaceBrowsers(window);
-    const { router, dispose } = createRouter(workspaces, browsers);
+    const { router, dispose } = createRouter(workspaces, browsers, window);
     const handler = new RPCHandler(router);
     const ports = new Set<Electron.MessagePortMain>();
 

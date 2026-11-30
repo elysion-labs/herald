@@ -3,9 +3,14 @@ import { EventEmitter, on } from 'node:events';
 
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
-import { assistantSettings } from '@herald/live-assistant/settings';
+import {
+  assistantSettings,
+  assistantSettingsUpdate,
+  diffAssistantSettings,
+} from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
+import type { BrowserWindow } from 'electron';
 import { z } from 'zod';
 
 import { agentSettings } from '../shared/agent-settings.ts';
@@ -20,6 +25,7 @@ import {
 } from '../shared/model-settings.ts';
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
+import { exportAssistantSettings, readAssistantSettingsImport } from './assistant-settings-file.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
@@ -97,6 +103,7 @@ function changeBinding(workspace: Workspace, platform: LivePlatform, room: strin
 export function createRouter(
   workspaces: ReturnType<typeof openWorkspaces>,
   browsers: ReturnType<typeof createWorkspaceBrowsers>,
+  window: BrowserWindow,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
@@ -264,8 +271,38 @@ export function createRouter(
         .input(workspaceInput)
         .handler(({ input }) => get(input.workspaceId).getAssistantSettings()),
       saveSettings: os
-        .input(workspaceInput.extend({ settings: assistantSettings.partial() }))
+        .input(workspaceInput.extend({ settings: assistantSettingsUpdate }))
         .handler(({ input }) => get(input.workspaceId).saveAssistantSettings(input.settings)),
+      exportSettings: os.input(workspaceInput).handler(({ input }) => {
+        get(input.workspaceId);
+
+        return exportAssistantSettings(window, () => get(input.workspaceId).getAssistantSettings());
+      }),
+      previewSettingsImport: os.input(workspaceInput).handler(async ({ input }) => {
+        get(input.workspaceId);
+        const settings = await readAssistantSettingsImport(window);
+
+        if (!settings) {
+          return null;
+        }
+
+        const current = get(input.workspaceId).getAssistantSettings();
+
+        return { current, settings, changes: diffAssistantSettings(current, settings) };
+      }),
+      applySettingsImport: os
+        .input(workspaceInput.extend({ current: assistantSettings, settings: assistantSettings }))
+        .handler(({ input }) => {
+          const workspace = get(input.workspaceId);
+
+          if (diffAssistantSettings(input.current, workspace.getAssistantSettings()).length) {
+            throw new ORPCError('CONFLICT', {
+              message: '直播助手设置已发生变化，请重新导入并确认差异',
+            });
+          }
+
+          return workspace.saveAssistantSettings(input.settings);
+        }),
       watch: os
         .input(workspaceInput)
         .handler(({ input, signal }) => service(input.workspaceId).assistant.watch(signal)),

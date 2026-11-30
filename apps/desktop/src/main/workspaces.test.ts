@@ -108,6 +108,7 @@ function setup() {
   const { router, dispose } = createRouter(
     registry,
     browser as unknown as Parameters<typeof createRouter>[1],
+    {} as Parameters<typeof createRouter>[2],
   );
 
   const rpc = createRouterClient(router);
@@ -138,6 +139,7 @@ describe('工作区', () => {
       const { router, dispose } = createRouter(
         registry,
         browser as unknown as Parameters<typeof createRouter>[1],
+        {} as Parameters<typeof createRouter>[2],
       );
 
       const rpc = createRouterClient(router);

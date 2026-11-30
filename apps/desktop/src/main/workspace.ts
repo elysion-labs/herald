@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { createConversationRuntime } from '@herald/agent';
 import type { AgentRunEnd, AgentTools } from '@herald/agent';
 import { openDanmakuStore } from '@herald/danmaku';
-import { assistantSettings } from '@herald/live-assistant/settings';
-import type { AssistantSettings } from '@herald/live-assistant/settings';
+import { defaultAssistantSettings, mergeAssistantSettings } from '@herald/live-assistant/settings';
+import type { AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 import { eq } from 'drizzle-orm';
@@ -96,7 +96,8 @@ export function openWorkspace({
   });
 
   function getAssistantSettings() {
-    return assistantSettings.parse(
+    return mergeAssistantSettings(
+      defaultAssistantSettings,
       db
         .select({ assistant: workspaces.assistant })
         .from(workspaces)
@@ -114,8 +115,8 @@ export function openWorkspace({
     ...liveSessions,
     ...runtime,
     getAssistantSettings,
-    saveAssistantSettings(input: Partial<AssistantSettings>) {
-      const assistant = assistantSettings.parse({ ...getAssistantSettings(), ...input });
+    saveAssistantSettings(input: AssistantSettingsUpdate) {
+      const assistant = mergeAssistantSettings(getAssistantSettings(), input);
       db.update(workspaces).set({ assistant }).where(eq(workspaces.id, id)).run();
 
       return assistant;
