@@ -1103,9 +1103,21 @@ a:focus-visible {
 }
 .danmaku-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   padding-block: 6px;
   animation: fade-up 220ms var(--ease-out) both;
+}
+.danmaku-row[data-kind='superChat'] {
+  margin-block: 4px;
+  padding-inline: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warning) 7%, var(--background));
+}
+.danmaku-sc-label {
+  color: var(--warning);
+  font-weight: 600;
 }
 .danmaku-source {
   flex-shrink: 0;
