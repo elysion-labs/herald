@@ -5,28 +5,34 @@ import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'rea
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import { platformLabels, platformLogin, webPartition } from '../shared/platforms.ts';
+import { platformLabels, platformLogin, workspacePartition } from '../shared/platforms.ts';
 import { dialogOrigin } from './dialog-origin.ts';
 
 export function PlatformLoginDialog({
+  workspaceId,
   platform,
   open,
   trigger,
   onClose,
   onExited,
 }: {
+  workspaceId: string;
   platform: LivePlatform;
   open: boolean;
   trigger: HTMLButtonElement;
-  onClose: () => void;
+  onClose: (confirmed: boolean) => void;
   onExited: () => void;
 }) {
+  const [confirmed, setConfirmed] = useState(false);
+
   useEffect(() => {
     if (open) {
       return;
@@ -42,12 +48,16 @@ export function PlatformLoginDialog({
       open={open}
       onOpenChange={open => {
         if (!open) {
-          onClose();
+          onClose(confirmed);
         }
       }}
     >
       <DialogContent
-        className="login-dialog grid h-[min(78dvh,760px)] w-[min(90vw,1000px)] max-w-none grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-none"
+        className={
+          confirmed
+            ? 'login-dialog grid h-[min(78dvh,760px)] w-[min(90vw,1000px)] max-w-none grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-none'
+            : 'login-dialog'
+        }
         style={dialogOrigin(trigger)}
         onCloseAutoFocus={event => {
           event.preventDefault();
@@ -57,15 +67,40 @@ export function PlatformLoginDialog({
       >
         <DialogHeader>
           <DialogTitle>登录{platformLabels[platform]}</DialogTitle>
-          <DialogDescription>请在官方页面完成登录</DialogDescription>
+          <DialogDescription>
+            {confirmed
+              ? '请在官方页面完成登录，完成后可以关闭此窗口。'
+              : 'Herald 将打开平台的官方登录页。登录后，Herald 会在本机读取和保存该平台的 Cookie，用于连接直播间弹幕和查询观众主页等功能。内置浏览器和助手的网页浏览也会使用这个登录状态。'}
+          </DialogDescription>
         </DialogHeader>
-        <PlatformLoginView key={platform} platform={platform} />
+        {confirmed ? (
+          open && <PlatformLoginView workspaceId={workspaceId} platform={platform} />
+        ) : (
+          <>
+            <p className="text-muted-foreground text-sm">
+              Cookie 仅保存在本机的当前工作区，Herald
+              不会将其上传到第三方。你可以随时退出登录以清除这些数据。
+            </p>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="outline">取消</Button>
+              </DialogClose>
+              <Button onClick={() => setConfirmed(true)}>继续登录</Button>
+            </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function PlatformLoginView({ platform }: { platform: LivePlatform }) {
+function PlatformLoginView({
+  workspaceId,
+  platform,
+}: {
+  workspaceId: string;
+  platform: LivePlatform;
+}) {
   const view = useRef<Electron.WebviewTag>(null);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -108,7 +143,7 @@ function PlatformLoginView({ platform }: { platform: LivePlatform }) {
         ref: view,
         className: 'login-webview',
         src: platformLogin[platform].url,
-        partition: webPartition,
+        partition: workspacePartition(workspaceId),
       })}
       {status !== 'ready' && (
         <div className="bg-popover text-muted-foreground absolute inset-0 grid place-content-center justify-items-center gap-2 text-sm">

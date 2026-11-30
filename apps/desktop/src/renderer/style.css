@@ -1431,3 +1431,97 @@ svg.lucide-chevron-down {
     transition-duration: 0.01ms !important;
   }
 }
+.todo-float {
+  position: absolute;
+  z-index: 4;
+  top: 44px;
+  right: 12px;
+  display: grid;
+  width: min(288px, calc(100% - 24px));
+  max-height: min(420px, calc(100% - 120px));
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  /* 浮层默认带描边，这里只保留阴影。 */
+  border-color: transparent;
+  transform-origin: top right;
+}
+.todo-item {
+  display: grid;
+  width: 100%;
+  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 6px 8px 6px 7px;
+  border-radius: calc(var(--radius) - 4px);
+  text-align: left;
+  outline: none;
+  transition: background-color 120ms ease;
+}
+.todo-item:hover,
+.todo-item:focus-visible {
+  background: var(--secondary);
+}
+.todo-check {
+  display: grid;
+  height: 18px;
+  place-items: center;
+  color: var(--muted-foreground);
+}
+.todo-check svg {
+  width: 15px;
+  height: 15px;
+}
+.todo-item:hover .todo-check,
+.todo-item:focus-visible .todo-check {
+  color: var(--foreground);
+}
+.todo-fact {
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.todo-check-hover,
+.todo-item:hover .todo-check-idle,
+.todo-item:focus-visible .todo-check-idle {
+  display: none;
+}
+.todo-item:hover .todo-check-hover,
+.todo-item:focus-visible .todo-check-hover {
+  display: block;
+}
+.todo-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* 设置的每一行在悬停时铺一层很浅的底色，提示标题和右侧控件属于同一项。
+   用负外边距抵消内边距，文字仍与分组标题对齐。 */
+.settings-content :is([data-slot='field'][data-orientation='horizontal'], .settings-row) {
+  /* 有说明文字时 Field 默认顶对齐，设置里让右侧控件和整行垂直居中。 */
+  align-items: center;
+  /* Field 自带 width: 100%，负外边距只会让它左移；改为 auto 才能两侧同样外扩，和子选项右侧对齐。 */
+  width: auto;
+  margin: -6px -10px;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius) - 2px);
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) {
+  .settings-content
+    :is([data-slot='field'][data-orientation='horizontal'], .settings-row):hover:not(
+      [data-disabled='true']
+    ) {
+    background: color-mix(in srgb, var(--secondary) 55%, transparent);
+  }
+}

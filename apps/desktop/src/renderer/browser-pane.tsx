@@ -31,6 +31,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useBrowserWindow } from './browser-window-layout.ts';
 import { kubaiMixed } from './kubai-colors.ts';
 import { rpc } from './rpc.ts';
+import { useWorkspace } from './workspace-context.ts';
 
 interface BrowserState {
   activeId: string | null;
@@ -241,20 +242,20 @@ function BrowserTabList({
   );
 }
 
-function useBrowserState(onTabOpened: () => void) {
-  const [state, setState] = useState(emptyBrowser);
+function useBrowserState(workspaceId: string, onTabOpened: () => void) {
+  const [state, setState] = useState<BrowserState>();
   const tabOpened = useRef(onTabOpened);
 
   useEffect(() => {
     tabOpened.current = onTabOpened;
   }, [onTabOpened]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
 
     async function watch() {
       try {
-        const updates = await rpc.browser.watch(undefined, { signal: controller.signal });
+        const updates = await rpc.browser.watch({ workspaceId }, { signal: controller.signal });
         let tabCount: number | undefined;
 
         for await (const update of updates) {
@@ -275,7 +276,7 @@ function useBrowserState(onTabOpened: () => void) {
     void watch();
 
     return () => controller.abort();
-  }, []);
+  }, [workspaceId]);
 
   return state;
 }
@@ -283,6 +284,7 @@ function useBrowserState(onTabOpened: () => void) {
 type BrowserLayout = ReturnType<typeof useBrowserWindow>;
 
 function useNativeBounds(
+  workspaceId: string,
   surface: RefObject<HTMLDivElement | null>,
   enabled: boolean,
   { x, y, width, height }: BrowserLayout['frame'],
@@ -292,11 +294,12 @@ function useNativeBounds(
 
   useLayoutEffect(() => {
     const node = surface.current;
+    const hidden = { workspaceId, frame: null, pictureInPicture: false };
 
     if (!enabled || !node) {
       if (lastBounds.current) {
         lastBounds.current = '';
-        void rpc.browser.setBounds(null);
+        void rpc.browser.setBounds(hidden);
       }
 
       return;
@@ -319,8 +322,8 @@ function useNativeBounds(
             }
           : null;
 
-      const bounds = frame ? { frame, pictureInPicture: !full } : null;
-      const key = bounds ? JSON.stringify(bounds) : '';
+      const bounds = frame ? { workspaceId, frame, pictureInPicture: !full } : hidden;
+      const key = frame ? JSON.stringify(bounds) : '';
 
       if (key !== lastBounds.current) {
         lastBounds.current = key;
@@ -346,13 +349,13 @@ function useNativeBounds(
       portals.disconnect();
       window.removeEventListener('resize', sync);
     };
-  }, [enabled, surface, x, y, width, height, full]);
+  }, [workspaceId, enabled, surface, x, y, width, height, full]);
 
   useLayoutEffect(
     () => () => {
-      void rpc.browser.setBounds(null);
+      void rpc.browser.setBounds({ workspaceId, frame: null, pictureInPicture: false });
     },
-    [],
+    [workspaceId],
   );
 }
 
@@ -365,11 +368,12 @@ export function BrowserPane({
   full: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { id: workspaceId } = useWorkspace();
   const layout = useBrowserWindow();
   const surface = useRef<HTMLDivElement>(null);
   const wasFull = useRef(full);
 
-  const state = useBrowserState(() => {
+  const browserState = useBrowserState(workspaceId, () => {
     if (full) {
       return;
     }
@@ -381,6 +385,7 @@ export function BrowserPane({
     onOpenChange(true);
   });
 
+  const state = browserState ?? emptyBrowser;
   const { frame, mode, moving } = layout;
   const visible = !full && open && state.tabs.length > 0 && frame.width > 0 && frame.height > 0;
   const currentTab = state.tabs.find(tab => tab.id === state.activeId);
@@ -394,7 +399,13 @@ export function BrowserPane({
     }
   }, [full, onOpenChange, state.url]);
 
-  useNativeBounds(surface, full || (visible && mode === 'pip'), frame, full);
+  useNativeBounds(
+    workspaceId,
+    surface,
+    Boolean(browserState) && (full || (visible && mode === 'pip')),
+    frame,
+    full,
+  );
 
   return (
     <>
@@ -470,6 +481,8 @@ function BrowserTitle({
 }
 
 function PictureInPictureActions({ state }: { state: BrowserState }) {
+  const { id: workspaceId } = useWorkspace();
+
   return (
     <>
       <Button
@@ -477,7 +490,7 @@ function PictureInPictureActions({ state }: { state: BrowserState }) {
         size="icon-xs"
         aria-label="后退"
         disabled={!state.canGoBack}
-        onClick={() => void rpc.browser.back()}
+        onClick={() => void rpc.browser.back({ workspaceId })}
       >
         <ArrowLeft />
       </Button>
@@ -486,7 +499,7 @@ function PictureInPictureActions({ state }: { state: BrowserState }) {
         size="icon-xs"
         aria-label="刷新"
         disabled={!state.url}
-        onClick={() => void rpc.browser.reload()}
+        onClick={() => void rpc.browser.reload({ workspaceId })}
       >
         {state.loading ? <LoaderCircle className="animate-spin" /> : <RotateCw />}
       </Button>
@@ -611,6 +624,7 @@ function BrowserFrame({
 }
 
 function BrowserControls({ state }: { state: BrowserState }) {
+  const { id: workspaceId } = useWorkspace();
   const addressInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<AddressDraft>();
   const tabId = state.activeId;
@@ -618,7 +632,7 @@ function BrowserControls({ state }: { state: BrowserState }) {
 
   const navigation = useMutation({
     mutationFn: ({ url, tabId }: { url: string; tabId?: string; draft?: AddressDraft }) =>
-      rpc.browser.navigate({ url, tabId }),
+      rpc.browser.navigate({ workspaceId, url, tabId }),
     onSuccess(_result, submitted) {
       setDraft(current => (current === submitted.draft ? undefined : current));
     },
@@ -633,12 +647,12 @@ function BrowserControls({ state }: { state: BrowserState }) {
           select={id => {
             setDraft(undefined);
             navigation.reset();
-            void rpc.browser.selectTab(id);
+            void rpc.browser.selectTab({ workspaceId, tabId: id });
           }}
           close={id => {
             setDraft(undefined);
             navigation.reset();
-            void rpc.browser.close(id);
+            void rpc.browser.close({ workspaceId, tabId: id });
           }}
         />
         <Button
@@ -648,7 +662,7 @@ function BrowserControls({ state }: { state: BrowserState }) {
           onClick={async () => {
             navigation.reset();
             setDraft(undefined);
-            await rpc.browser.openTab();
+            await rpc.browser.openTab({ workspaceId });
             addressInput.current?.focus();
           }}
         >
@@ -661,7 +675,7 @@ function BrowserControls({ state }: { state: BrowserState }) {
           size="icon-xs"
           aria-label="后退"
           disabled={!state.canGoBack}
-          onClick={() => void rpc.browser.back()}
+          onClick={() => void rpc.browser.back({ workspaceId })}
         >
           <ArrowLeft />
         </Button>
@@ -670,7 +684,7 @@ function BrowserControls({ state }: { state: BrowserState }) {
           size="icon-xs"
           aria-label="前进"
           disabled={!state.canGoForward}
-          onClick={() => void rpc.browser.forward()}
+          onClick={() => void rpc.browser.forward({ workspaceId })}
         >
           <ArrowRight />
         </Button>
@@ -679,7 +693,7 @@ function BrowserControls({ state }: { state: BrowserState }) {
           size="icon-xs"
           aria-label="刷新"
           disabled={!state.open}
-          onClick={() => void rpc.browser.reload()}
+          onClick={() => void rpc.browser.reload({ workspaceId })}
         >
           {state.loading ? <LoaderCircle className="animate-spin" /> : <RotateCw />}
         </Button>

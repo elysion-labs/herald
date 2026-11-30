@@ -10,6 +10,7 @@ const agent = vi.hoisted(() => ({
 vi.mock('./index.ts', () => ({
   createLiveAgent: () => {
     const outcome = agent.outcomes.shift() ?? 'reply';
+    const listeners = new Set<(event: { type: 'agent_end' }) => void>();
 
     const message = {
       role: 'assistant',
@@ -25,24 +26,39 @@ vi.mock('./index.ts', () => ({
         resetLeaf() {},
         appendCustomEntry() {},
       },
-      subscribe: () => () => undefined,
+      subscribe(listener: (event: { type: 'agent_end' }) => void) {
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+      },
       dispose() {},
       async sendCustomMessage({ content }: { content: string }) {
         agent.prompts.push(content);
+
+        return session.prompt(content);
+      },
+      async prompt(_text: string) {
         session.messages.push(message);
+
+        // 模拟一次调用中先结束又重试，应用只应收到一次结束事件。
+        for (const listener of listeners) {
+          listener({ type: 'agent_end' });
+          listener({ type: 'agent_end' });
+        }
       },
       async waitForIdle() {},
     };
 
-    return Promise.resolve({ session });
+    return Promise.resolve({ session, expandSkills: (text: string) => text });
   },
 }));
 
 const { createConversationRuntime } = await import('./conversation-runtime.ts');
 
-function setup() {
+function setup(hasConfiguredAuth = true) {
   const rows = ['弹幕甲', '弹幕乙'];
   let cursor = 0;
+  const onRunEnd = vi.fn();
 
   const runtime = createConversationRuntime({
     store: { open: () => undefined } as never,
@@ -50,11 +66,11 @@ function setup() {
     conversation: id => ({ id, mode: 'assistant', liveStartedAt: 1 }),
     currentModel: () =>
       Promise.resolve({
-        modelRuntime: { hasConfiguredAuth: () => true },
+        modelRuntime: { hasConfiguredAuth: () => hasConfiguredAuth },
         model: { provider: 'test' },
       } as never),
     agentSettings: () => ({}),
-    memory: {} as never,
+    memory: { digest: () => undefined } as never,
     danmaku: {} as never,
     platforms: () => ['bilibili'],
     room: () => undefined,
@@ -71,9 +87,10 @@ function setup() {
       };
     },
     rename() {},
+    onRunEnd,
   });
 
-  return { runtime, cursor: () => cursor, push: (text: string) => rows.push(text) };
+  return { runtime, onRunEnd, cursor: () => cursor, push: (text: string) => rows.push(text) };
 }
 
 const trigger = {
@@ -86,7 +103,7 @@ const trigger = {
 
 describe('reminder danmaku cursor', () => {
   it('keeps the batch for a retry after the model fails', async () => {
-    const { runtime, cursor, push } = setup();
+    const { runtime, cursor, push, onRunEnd } = setup();
     agent.prompts.length = 0;
     agent.outcomes.push('error', 'skip', 'reply');
 
@@ -107,5 +124,32 @@ describe('reminder danmaku cursor', () => {
     expect(agent.prompts[2]).toContain('弹幕丙');
     expect(agent.prompts[2]).not.toContain('弹幕甲');
     expect(cursor()).toBe(3);
+    expect(onRunEnd.mock.calls).toEqual([
+      [{ type: 'reminder', kind: 'keyword', delivered: false }],
+      [{ type: 'reminder', kind: 'keyword', delivered: false }],
+      [{ type: 'reminder', kind: 'keyword', delivered: true }],
+    ]);
+  });
+});
+
+describe('Agent 运行结束事件', () => {
+  const input = { text: '你好', images: [], streamerText: '你好', fallbackTitle: '你好' };
+
+  it('每次聊天调用只发一次结束事件', async () => {
+    const { runtime, onRunEnd } = setup();
+
+    await runtime.send('a', input, [], () => undefined);
+
+    expect(onRunEnd.mock.calls).toEqual([[{ type: 'conversation' }]]);
+  });
+
+  it('模型凭证缺失时没有实际运行，不发送结束事件', async () => {
+    const { runtime, onRunEnd } = setup(false);
+
+    await expect(runtime.send('a', input, [], () => undefined)).rejects.toThrow(
+      '请在设置中配置模型凭证',
+    );
+
+    expect(onRunEnd).not.toHaveBeenCalled();
   });
 });

@@ -71,7 +71,11 @@ function assistantContent(message: AssistantMessage, results: Map<string, boolea
 
 export type LiveTurn = ReturnType<typeof assistantContent>;
 
-export function subscribeToReplies(session: AgentSession, publish: (turns: LiveTurn[]) => void) {
+export function subscribeToReplies(
+  session: AgentSession,
+  publish: (turns: LiveTurn[]) => void,
+  onAgentEnd: () => void,
+) {
   const pending: AssistantMessage[] = [];
   const results = new Map<string, boolean>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -84,6 +88,12 @@ export function subscribeToReplies(session: AgentSession, publish: (turns: LiveT
   }
 
   const unsubscribe = session.subscribe(event => {
+    if (event.type === 'agent_end') {
+      onAgentEnd();
+
+      return;
+    }
+
     if (event.type === 'tool_execution_end') {
       results.set(event.toolCallId, event.isError);
     } else if (

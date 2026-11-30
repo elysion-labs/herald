@@ -6,7 +6,7 @@ import { adapters, supports } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
 import { reminderPrompt } from '@herald/live-assistant';
 import type { ReminderTrigger } from '@herald/live-assistant/settings';
-import { createMemoryAgentTools } from '@herald/memory-tool';
+import { createMemoryAgentTools, streamerSource } from '@herald/memory-tool';
 import type { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 
@@ -28,6 +28,10 @@ function hasReplyText(reply: { content: readonly { type: string; text?: string }
 
 export type AgentTools = Parameters<typeof createLiveAgent>[0]['tools'];
 
+export type AgentRunEnd =
+  | { type: 'conversation' }
+  | { type: 'reminder'; kind: ReminderTrigger['kind']; delivered: boolean };
+
 type AgentOptions = Parameters<typeof createLiveAgent>[0];
 
 interface Conversation {
@@ -38,6 +42,7 @@ interface Conversation {
 }
 
 interface ConversationRuntimeOptions {
+  readViewerCookie?: Parameters<typeof createViewerProfileTools>[1];
   store: ReturnType<typeof createSessionStore>;
   agentDir: string;
   conversation: (id: string) => Conversation;
@@ -50,6 +55,7 @@ interface ConversationRuntimeOptions {
   /** 读取游标之后的新弹幕；commit 确认已处理后才推进游标。 */
   readDanmaku: (id: string) => { count: number; text: string; commit(): void } | undefined;
   rename: (title: string, id: string) => void;
+  onRunEnd?: (event: AgentRunEnd) => void;
 }
 
 interface PreparedTurn {
@@ -81,11 +87,31 @@ export function createConversationRuntime({
   platforms,
   room: boundRoom,
   readDanmaku,
+  readViewerCookie,
   rename,
+  onRunEnd,
 }: ConversationRuntimeOptions) {
   const running = new Set<string>();
   /** 主播对提醒的采纳 / 忽略反馈，在该会话下次运行时作为上下文注入。 */
   const feedback = new Map<string, string[]>();
+
+  function trackReplies(session: AgentSession, publish: (turns: LiveTurn[]) => void) {
+    // Pi 可能在重试中多次报告 agent_end，等整次调用收尾后再发一次。
+    let ended = false;
+
+    const unsubscribe = subscribeToReplies(session, publish, () => {
+      ended = true;
+    });
+
+    return (event: AgentRunEnd) => {
+      unsubscribe();
+      session.dispose();
+
+      if (ended) {
+        onRunEnd?.(event);
+      }
+    };
+  }
 
   /** 引用的弹幕存在、出自这位观众、包含引文，且（若指明）来自对应平台。 */
   function isDanmakuEvidence(
@@ -147,13 +173,13 @@ export function createConversationRuntime({
       ? { sessionId: conversation.id }
       : { newSessionId: conversation.id };
 
+    // 主播消息的溯源 ID 只写进记忆记录，不放进工具描述，保持提示缓存稳定。
     const sourceId = randomUUID();
     const identifiers = streamerText.match(/[a-z\d_-]+/gi);
 
     const memoryTools = createMemoryAgentTools({
       memory,
       platforms: eligible,
-      streamerSourceId: sourceId,
       verifyEvidence(input, id, target) {
         const { viewerId, quote } = input;
         const uid = viewerId?.trim();
@@ -168,11 +194,12 @@ export function createConversationRuntime({
         }
 
         if (
-          id === sourceId &&
+          id === streamerSource &&
+          streamerText &&
           streamerText.includes(excerpt) &&
           (!uid || identifiers?.includes(uid))
         ) {
-          return { id, type: 'streamer' };
+          return { id: sourceId, type: 'streamer' };
         }
       },
     });
@@ -187,11 +214,12 @@ export function createConversationRuntime({
         ...(tools ?? []),
         ...memoryTools,
         createDanmakuTool(danmaku, eligible),
-        ...createViewerProfileTools(eligible),
+        ...createViewerProfileTools(eligible, readViewerCookie),
       ],
       onTitle: canRename(conversation) ? title => rename(title, conversation.id) : undefined,
       ...agentSettings(),
-      context: roomContext(conversation),
+      // 记忆索引放在房间信息之后：记忆变化更频繁，靠后可以少作废一段提示缓存。
+      context: [roomContext(conversation), memory.digest(eligible)].filter(Boolean).join('\n\n'),
       ...target,
     });
 
@@ -268,7 +296,7 @@ export function createConversationRuntime({
           prepared.streamerText,
         );
 
-        const unsubscribe = subscribeToReplies(session, publish);
+        const finish = trackReplies(session, publish);
 
         try {
           const fresh = readDanmaku(id);
@@ -301,8 +329,7 @@ export function createConversationRuntime({
             rename(title, id);
           }
         } finally {
-          unsubscribe();
-          session.dispose();
+          finish({ type: 'conversation' });
         }
       });
     },
@@ -333,7 +360,7 @@ export function createConversationRuntime({
         const manager = session.sessionManager;
         const before = manager.getLeafId();
         const sourcePlatforms = 'platform' in trigger ? [trigger.platform] : platforms();
-        const unsubscribe = subscribeToReplies(session, publish);
+        const finish = trackReplies(session, publish);
 
         const fresh = readDanmaku(id);
         let delivered = false;
@@ -378,8 +405,7 @@ export function createConversationRuntime({
               manager.appendCustomEntry('herald-reminder-skipped', { kind: trigger.kind });
             }
           } finally {
-            unsubscribe();
-            session.dispose();
+            finish({ type: 'reminder', kind: trigger.kind, delivered });
           }
         }
       });

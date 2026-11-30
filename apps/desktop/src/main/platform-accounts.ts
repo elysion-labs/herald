@@ -1,9 +1,9 @@
 import type { LivePlatform } from '@herald/live';
-import { session } from 'electron';
 import type { Session } from 'electron';
 import { z } from 'zod';
 
-import { liveOrigins, webPartition } from '../shared/platforms.ts';
+import { liveOrigins } from '../shared/platforms.ts';
+import { accountCleanup, workspaceSession } from './workspace-session.ts';
 
 const biliNav = z.object({
   code: z.number(),
@@ -66,12 +66,13 @@ function readDouyinAccount(payload: unknown): Account {
 }
 
 export async function getPlatformAccount(
+  workspaceId: string,
   platform: LivePlatform,
   signal?: AbortSignal,
 ): Promise<Account> {
   const timeout = AbortSignal.timeout(8000);
   const cancel = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const browser = session.fromPartition(webPartition);
+  const browser = workspaceSession(workspaceId);
 
   const url =
     platform === 'bilibili'
@@ -79,11 +80,16 @@ export async function getPlatformAccount(
       : 'https://www.douyin.com/passport/account/info/v2/?aid=6383';
 
   try {
+    await accountCleanup(browser, platform);
     const cookie = await cookieHeader(browser, url, cancel);
+
+    if (!cookie) {
+      return { status: 'signed-out' };
+    }
 
     const response = await browser.fetch(url, {
       credentials: 'omit',
-      headers: cookie ? { Cookie: cookie } : undefined,
+      headers: { Cookie: cookie },
       redirect: 'error',
       cache: 'no-store',
       signal: cancel,
@@ -101,12 +107,15 @@ export async function getPlatformAccount(
   }
 }
 
-export async function readLiveCookies(platform: LivePlatform, signal: AbortSignal) {
-  const cookie = await cookieHeader(
-    session.fromPartition(webPartition),
-    liveOrigins[platform],
-    signal,
-  );
+export async function readLiveCookies(
+  workspaceId: string,
+  platform: LivePlatform,
+  signal?: AbortSignal,
+  url = liveOrigins[platform],
+) {
+  const browser = workspaceSession(workspaceId);
+  await accountCleanup(browser, platform);
+  const cookie = await cookieHeader(browser, url, signal);
 
   // B 站客户端会把非空 Cookie 当作已登录凭证，访客 Cookie 走匿名连接。
   if (platform === 'bilibili' && !/(?:^|;\s*)SESSDATA=[^;]+/.test(cookie ?? '')) {
@@ -116,10 +125,10 @@ export async function readLiveCookies(platform: LivePlatform, signal: AbortSigna
   return cookie;
 }
 
-async function cookieHeader(browser: Session, url: string, signal: AbortSignal) {
+async function cookieHeader(browser: Session, url: string, signal?: AbortSignal) {
   const cookies = await browser.cookies.get({ url });
 
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
 
   return cookies.length ? cookies.map(({ name, value }) => `${name}=${value}`).join('; ') : null;
 }

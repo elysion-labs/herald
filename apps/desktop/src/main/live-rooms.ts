@@ -105,7 +105,7 @@ export function openLiveRooms(db: Database, workspaceId: string) {
     try {
       const client = adapters[platform].createChat({
         roomId,
-        readCookie: signal => readLiveCookies(platform, signal),
+        readCookie: signal => readLiveCookies(workspaceId, platform, signal),
         onError(error) {
           connection.error = explainFailure(error);
         },

@@ -76,8 +76,9 @@ import { PlatformIcons } from './live-status.tsx';
 import { MemoryPage, memorySearch } from './memory-page.tsx';
 import { desktopTab, NavigationRail } from './navigation-rail.tsx';
 import type { DesktopTab } from './navigation-rail.tsx';
+import { NotificationSoundListener } from './notification-settings.tsx';
 import { PlatformLoginDialog } from './platform-login-dialog.tsx';
-import { platformAccountKey } from './platform-settings.tsx';
+import { platformAccountQuery } from './platform-settings.tsx';
 import {
   ReminderFailureCard,
   ReminderItem,
@@ -89,6 +90,7 @@ import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
+import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -159,22 +161,28 @@ function useCreateConversation() {
 interface Shell {
   danmakuOpen: boolean;
   setDanmakuOpen: (open: boolean) => void;
+  todosOpen: boolean;
+  setTodosOpen: (open: boolean) => void;
   openLogin: (platform: LivePlatform, trigger: HTMLButtonElement) => void;
 }
 
 const shellContext = createContext<Shell>({
   danmakuOpen: true,
   setDanmakuOpen: () => undefined,
+  todosOpen: false,
+  setTodosOpen: () => undefined,
   openLogin: () => undefined,
 });
 
 function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
   const client = useQueryClient();
+  const { id: workspaceId } = useWorkspace();
   const tab = useLocation({ select: location => desktopTab(location.pathname) });
   const hasList = tab === '/chat' || tab === '/memory' || tab === '/settings';
   const [listOpen, setListOpen] = useStoredFlag('herald-list-open', true);
   const [browserOpen, setBrowserOpen] = useStoredFlag('herald-browser-open', false);
   const [danmakuOpen, setDanmakuOpen] = useStoredFlag('herald-live-danmaku-open', true);
+  const [todosOpen, setTodosOpen] = useStoredFlag('herald-live-todos-open', false);
 
   const [login, setLogin] = useState<{
     platform: LivePlatform;
@@ -185,6 +193,8 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
   const shell: Shell = {
     danmakuOpen,
     setDanmakuOpen,
+    todosOpen,
+    setTodosOpen,
     openLogin: (platform, trigger) => setLogin({ platform, trigger, open: true }),
   };
 
@@ -215,12 +225,26 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
         </div>
         {login && (
           <PlatformLoginDialog
+            key={login.platform}
+            workspaceId={workspaceId}
             platform={login.platform}
             open={login.open}
             trigger={login.trigger}
-            onClose={() => {
+            onClose={confirmed => {
               setLogin({ ...login, open: false });
-              void client.invalidateQueries({ queryKey: [...platformAccountKey, login.platform] });
+
+              if (confirmed) {
+                const { platform } = login;
+                const input = { workspaceId, platform };
+                void client
+                  .query(platformAccountQuery(workspaceId, platform))
+                  .then(account => {
+                    if (account.status === 'signed-in') {
+                      return rpc.rooms.reconnect(input);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             }}
             onExited={() => setLogin(undefined)}
           />
@@ -401,7 +425,7 @@ function useAnimatedCollapse(open: boolean, setOpen: (open: boolean) => void) {
 }
 
 function LivePage() {
-  const { danmakuOpen, setDanmakuOpen } = useContext(shellContext);
+  const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
   const danmaku = useAnimatedCollapse(danmakuOpen, setDanmakuOpen);
   const query = useConversations();
   const conversation = query.data?.find(item => item.mode === 'assistant');
@@ -425,7 +449,10 @@ function LivePage() {
         id="herald-live"
       >
         <ResizablePanel id="conversation" minSize="300px">
-          <ConversationBody conversation={conversation} showDanmakuToggle />
+          <div className="relative h-full">
+            <ConversationBody conversation={conversation} showDanmakuToggle />
+            {todosOpen && <TodoPanel onClose={() => setTodosOpen(false)} />}
+          </div>
         </ResizablePanel>
         <ResizableHandle className="workbench-divider" aria-label="调整直播建议宽度" />
         <ResizablePanel id="suggestions" defaultSize="320px" minSize="260px" maxSize="40%">
@@ -455,11 +482,12 @@ function LivePage() {
 }
 
 function DanmakuToggle() {
-  const { danmakuOpen, setDanmakuOpen } = useContext(shellContext);
+  const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
   const label = danmakuOpen ? '收起实时弹幕' : '展开实时弹幕';
 
   return (
-    <div className="flex shrink-0 justify-end px-2 pt-2">
+    <div className="flex shrink-0 justify-end gap-0.5 px-2 pt-2">
+      <TodoToggle open={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />
       <Button
         variant="ghost"
         size="icon-sm"
@@ -931,13 +959,33 @@ function ChatTranscript({
   );
 }
 
-function useStartLiveOverlay(conversation?: Conversation) {
-  const [preparing, setPreparing] = useState(false);
+/**
+ * 选了「先在这里准备」后，本次运行内不再为这场会话弹出遮罩：切到别的页面再回来也一样。
+ * 收起后把焦点交给输入框，直接进入对话。
+ */
+function useStartLiveOverlay(
+  conversation: Conversation | undefined,
+  input: React.RefObject<HTMLTextAreaElement | null>,
+) {
+  const key = conversation ? `herald:preparing:${conversation.id}` : undefined;
+  const [dismissed, setPreparing] = useState(false);
+  // 会话数据可能晚于首次渲染到达，每次渲染都读一下已保存的选择。
+  const preparing = dismissed || Boolean(key && sessionStorage.getItem(key));
 
   const visible =
     conversation?.mode === 'assistant' && conversation.liveStartedAt === null && !preparing;
 
-  return { visible, dismiss: () => setPreparing(true) };
+  return {
+    visible,
+    dismiss: () => {
+      if (key) {
+        sessionStorage.setItem(key, '1');
+      }
+
+      setPreparing(true);
+      requestAnimationFrame(() => input.current?.focus());
+    },
+  };
 }
 
 function useComposerPlacement(
@@ -969,12 +1017,20 @@ function useComposerPlacement(
       }
     };
 
-    const observer = new ResizeObserver(update);
+    // update 会改变被观察元素的布局，放到下一帧执行，避免 ResizeObserver 循环告警。
+    let frame = 0;
+
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    });
+
     observer.observe(viewport);
     observer.observe(overlay);
     update();
 
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
       stage?.style.removeProperty('--conversation-float-top');
       stage?.style.removeProperty('--conversation-composer-clearance');
@@ -998,7 +1054,7 @@ function ChatSession({ id }: { id: string }) {
 
   const history = useQuery({ ...historyQuery, refetchOnWindowFocus: false });
   const conversation = useConversations().data?.find(item => item.id === id);
-  const startOverlay = useStartLiveOverlay(conversation);
+  const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
 
@@ -1226,6 +1282,7 @@ darkScheme.addEventListener('change', applyTheme);
 
 createRoot(root).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <NotificationSoundListener />
     <RouterProvider router={router} />
   </QueryClientProvider>,
 );

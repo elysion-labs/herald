@@ -25,6 +25,10 @@
     "@orpc/server": "1.16.5",
     "@tobilu/qmd": "2.9.0",
     "drizzle-orm": "catalog:",
+    "mammoth": "catalog:",
+    "read-excel-file": "catalog:",
+    "turndown": "catalog:",
+    "turndown-plugin-gfm": "catalog:",
     "zod": "^4"
   },
   "devDependencies": {
@@ -38,6 +42,7 @@
     "@types/node": "catalog:",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/turndown": "catalog:",
     "@vitejs/plugin-react": "^6",
     "class-variance-authority": "catalog:",
     "cmdk": "catalog:",
@@ -45,6 +50,7 @@
     "drizzle-kit": "catalog:",
     "electron": "45.4.1",
     "electron-builder": "catalog:",
+    "jszip": "catalog:",
     "kubai-icons-react": "0.15.0",
     "lucide-react": "^0.577.0",
     "markstream-react": "catalog:",

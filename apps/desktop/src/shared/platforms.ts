@@ -2,7 +2,9 @@ import type { LivePlatform } from '@herald/live';
 
 export const platforms = ['bilibili', 'douyin'] as const satisfies readonly LivePlatform[];
 
-export const webPartition = 'persist:herald-web';
+export function workspacePartition(workspaceId: string) {
+  return `persist:herald-workspace-${workspaceId}`;
+}
 
 export const liveOrigins: Record<LivePlatform, string> = {
   bilibili: 'https://live.bilibili.com',

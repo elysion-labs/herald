@@ -3,12 +3,13 @@ import { EventEmitter, on } from 'node:events';
 import { isIP } from 'node:net';
 
 import type { BrowserContents, BrowserInteraction } from '@herald/browser-tool';
-import { nativeImage, screen, session, WebContentsView } from 'electron';
+import type { LivePlatform } from '@herald/live';
+import { nativeImage, screen, WebContentsView } from 'electron';
 import type { BrowserWindow, Rectangle, WebContents } from 'electron';
 
 import { browserViewport } from '../shared/browser-preview.ts';
-import { webPartition } from '../shared/platforms.ts';
 import { showBrowserPointer } from './browser-pointer.ts';
+import { platformForHost, workspaceSession } from './workspace-session.ts';
 
 function webUrl(input: string) {
   const url = URL.parse(input);
@@ -80,20 +81,18 @@ async function captureScreenshot(contents: WebContents) {
   return { mimeType: 'image/png' as const, data: preview.toPNG().toString('base64') };
 }
 
-export function createWorkspaceBrowser(window: BrowserWindow) {
-  const browserSession = session.fromPartition(webPartition);
-  browserSession.setPermissionCheckHandler(() => false);
-  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  const rejectDownload = (event: Electron.Event) => event.preventDefault();
-  browserSession.on('will-download', rejectDownload);
-
+function createWorkspaceBrowser(window: BrowserWindow, workspaceId: string) {
+  const browserSession = workspaceSession(workspaceId);
   const events = new EventEmitter();
   const tabs = new Map<string, WebContentsView>();
   /** agent 运行打开的标签页及其所属运行，运行结束后关闭。 */
   const owners = new Map<string, symbol>();
   const favicons = new Map<string, string>();
+  const pendingUrls = new WeakMap<WebContentsView, string>();
   const scales = new WeakMap<WebContentsView, number>();
   let activeId: string | null = null;
+  let foreground = false;
+  let disposed = false;
   let bounds: Rectangle | undefined;
   let pointerInside = false;
   let pointerTimer: ReturnType<typeof setInterval> | undefined;
@@ -215,24 +214,32 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     }
 
     const [width, height] = window.getContentSize();
-    const area = bounds;
-    const visible = area && area.x < width && area.y < height;
+    const area = foreground ? bounds : undefined;
 
-    if (!visible) {
+    const frame =
+      area && area.x < width && area.y < height
+        ? {
+            ...area,
+            width: Math.min(area.width, width - area.x),
+            height: Math.min(area.height, height - area.y),
+          }
+        : undefined;
+
+    if (!frame) {
       setPointerInside(false);
     }
 
     for (const [id, view] of tabs) {
-      const hasPage = isWebUrl(view.webContents.getURL()) || view.webContents.isLoading();
-      view.setVisible(Boolean(visible && id === activeId && hasPage));
+      if (id !== activeId) {
+        view.setVisible(false);
 
-      if (id === activeId && area && visible) {
-        fitView(view, {
-          ...area,
-          width: Math.min(area.width, width - area.x),
-          height: Math.min(area.height, height - area.y),
-        });
+        continue;
       }
+
+      const hasPage = isWebUrl(view.webContents.getURL()) || view.webContents.isLoading();
+      view.setVisible(Boolean(frame) && hasPage);
+      // 后台助手仍可以读取和操作网页，但原生视图只挂在当前工作区的预览位置。
+      fitView(view, frame ?? { x: 0, y: 0, ...browserViewport });
     }
   }
 
@@ -271,12 +278,19 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
       window.contentView.removeChildView(view);
     }
 
-    view?.webContents.close();
+    if (view && !view.webContents.isDestroyed()) {
+      view.webContents.close();
+    }
+
     syncBounds();
     changed();
   }
 
   function createTab(owner?: symbol) {
+    if (disposed) {
+      throw new Error('工作区浏览器已关闭。');
+    }
+
     const id = randomUUID();
 
     const view = new WebContentsView({
@@ -300,12 +314,24 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
 
     const contents = view.webContents;
     contents.on('will-frame-navigate', event => {
-      if (event.isMainFrame && !isWebUrl(event.url)) {
+      if (!event.isMainFrame) {
+        return;
+      }
+
+      if (isWebUrl(event.url)) {
+        pendingUrls.set(view, event.url);
+      } else {
         event.preventDefault();
       }
     });
     contents.on('will-redirect', event => {
-      if (event.isMainFrame && !isWebUrl(event.url)) {
+      if (!event.isMainFrame) {
+        return;
+      }
+
+      if (isWebUrl(event.url)) {
+        pendingUrls.set(view, event.url);
+      } else {
         event.preventDefault();
       }
     });
@@ -330,7 +356,10 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
         void showBrowserPointer(contents).catch(() => undefined);
       }
     });
-    contents.on('did-stop-loading', pageChanged);
+    contents.on('did-stop-loading', () => {
+      pendingUrls.delete(view);
+      pageChanged();
+    });
     contents.on('did-navigate', () => {
       favicons.delete(id);
       scales.delete(view);
@@ -351,12 +380,17 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     return { id, view };
   }
 
+  async function loadPage(view: WebContentsView, url: string) {
+    pendingUrls.set(view, url);
+    await view.webContents.loadURL(url);
+  }
+
   async function openTab(input?: string) {
     const url = input ? webUrl(input) : undefined;
     const { id, view } = createTab();
 
     if (url) {
-      await view.webContents.loadURL(url.href);
+      await loadPage(view, url.href);
     }
 
     return id;
@@ -368,7 +402,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     const { id, view } = createTab(owner);
 
     try {
-      await view.webContents.loadURL(href);
+      await loadPage(view, href);
     } catch (error) {
       // 等待期间可能已被用户或运行结束关闭。
       if (tabs.has(id)) {
@@ -390,7 +424,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
   async function navigate(input: string, id?: string) {
     const url = webUrl(input);
     const view = lookup(id) ?? createTab().view;
-    await view.webContents.loadURL(url.href);
+    await loadPage(view, url.href);
   }
 
   function interactionTarget(tabId?: string) {
@@ -476,7 +510,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     async screenshot(id: string) {
       const contents = lookup(id)?.webContents;
 
-      if (!contents || !bounds || !isWebUrl(contents.getURL())) {
+      if (!contents || !isWebUrl(contents.getURL())) {
         return null;
       }
 
@@ -625,18 +659,6 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     };
   }
 
-  window.on('resize', syncBounds);
-  window.on('blur', () => setPointerInside(false));
-  window.on('closed', () => {
-    trackPointer(false);
-
-    for (const id of tabs.keys()) {
-      close(id);
-    }
-
-    browserSession.off('will-download', rejectDownload);
-  });
-
   return {
     agent,
     navigate,
@@ -644,7 +666,7 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     select,
     close,
     async *watch(signal?: AbortSignal) {
-      const updates = on(events, 'change', { signal });
+      const updates = on(events, 'change', { signal, close: ['dispose'] });
 
       try {
         yield state();
@@ -659,7 +681,33 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     setBounds(next: Rectangle | undefined, pictureInPicture: boolean) {
       bounds = next;
       syncBounds();
-      trackPointer(Boolean(next && pictureInPicture));
+      trackPointer(Boolean(foreground && next && pictureInPicture));
+    },
+    setForeground(next: boolean) {
+      foreground = next;
+      bounds = undefined;
+      syncBounds();
+      trackPointer(false);
+    },
+    resize: syncBounds,
+    blur: () => setPointerInside(false),
+    closePlatform(platform: LivePlatform) {
+      for (const [id, view] of tabs) {
+        const urls = [view.webContents.getURL(), pendingUrls.get(view)];
+
+        if (urls.some(url => url && platformForHost(URL.parse(url)?.hostname ?? '') === platform)) {
+          close(id);
+        }
+      }
+    },
+    dispose() {
+      disposed = true;
+      events.emit('dispose');
+      trackPointer(false);
+
+      for (const id of tabs.keys()) {
+        close(id);
+      }
     },
     back() {
       const history = lookup()?.webContents.navigationHistory;
@@ -677,6 +725,71 @@ export function createWorkspaceBrowser(window: BrowserWindow) {
     },
     reload() {
       lookup()?.webContents.reload();
+    },
+  };
+}
+
+export type WorkspaceBrowser = ReturnType<typeof createWorkspaceBrowser>;
+
+export function createWorkspaceBrowsers(window: BrowserWindow) {
+  const instances = new Map<string, WorkspaceBrowser>();
+  let activeId: string | undefined;
+
+  function get(id: string) {
+    const existing = instances.get(id);
+
+    if (existing) {
+      return existing;
+    }
+
+    const browser = createWorkspaceBrowser(window, id);
+    instances.set(id, browser);
+
+    return browser;
+  }
+
+  function active() {
+    return activeId ? instances.get(activeId) : undefined;
+  }
+
+  function remove(id: string) {
+    instances.get(id)?.dispose();
+    instances.delete(id);
+
+    if (id === activeId) {
+      activeId = undefined;
+    }
+  }
+
+  window.on('resize', () => active()?.resize());
+  window.on('blur', () => active()?.blur());
+
+  return {
+    get,
+    activate(id: string) {
+      const browser = get(id);
+
+      if (id !== activeId) {
+        active()?.setForeground(false);
+        activeId = id;
+        browser.setForeground(true);
+      }
+
+      return browser;
+    },
+    setBounds(id: string, bounds: Rectangle | undefined, pictureInPicture: boolean) {
+      if (id === activeId) {
+        active()?.setBounds(bounds, pictureInPicture);
+      }
+    },
+    closePlatform(id: string, platform: LivePlatform) {
+      instances.get(id)?.closePlatform(platform);
+    },
+    remove,
+    dispose() {
+      for (const id of instances.keys()) {
+        remove(id);
+      }
     },
   };
 }

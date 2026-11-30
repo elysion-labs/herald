@@ -1,6 +1,10 @@
 import type { LiveActivity, LivePlatform, LiveViewer } from '@herald/live';
 
-import type { AssistantSettings, ReminderTrigger } from './settings.ts';
+import type { AssistantSettings, GiftItem } from './settings.ts';
+
+export type GiftActivity = Extract<LiveActivity, { kind: 'gift' | 'superChat' | 'guard' }>;
+
+const highGiftValue = 100;
 
 const guardNames: Record<number, string> = { 1: '总督', 2: '提督', 3: '舰长' };
 
@@ -17,38 +21,72 @@ export function identityOf(viewer: LiveViewer, platform: LivePlatform) {
   return parts.length ? parts.join(' · ') : '普通观众';
 }
 
-function giftItem(activity: LiveActivity, gifts: AssistantSettings['gifts']) {
+export function isEligibleGift(
+  activity: LiveActivity,
+  gifts: AssistantSettings['gifts'],
+): activity is GiftActivity {
+  if (!gifts.enabled) {
+    return false;
+  }
+
   if (activity.kind === 'gift') {
-    return (activity.value ?? 0) >= gifts.minValue
-      ? `送出 ${activity.giftName} ×${activity.count}`
-      : undefined;
+    return (activity.value ?? 0) >= gifts.minValue;
   }
 
   if (activity.kind === 'superChat') {
-    return gifts.superChat ? `醒目留言：「${activity.text}」` : undefined;
+    return gifts.superChat;
   }
 
-  return activity.kind === 'guard' && gifts.guard ? `开通${activity.guardName}` : undefined;
+  return activity.kind === 'guard' && gifts.guard;
 }
 
-/** 礼物、醒目留言、上舰的答谢提醒；未达到条件时返回 undefined。 */
-export function giftTrigger(
-  activity: LiveActivity,
-  gifts: AssistantSettings['gifts'],
-): ReminderTrigger | undefined {
-  const item = gifts.enabled ? giftItem(activity, gifts) : undefined;
+export function isPriorityGift(activity: GiftActivity) {
+  return activity.kind !== 'gift' || (activity.value ?? 0) >= highGiftValue;
+}
 
-  if (!item) {
-    return undefined;
+/** 同一观众的同种礼物合并数量和已知金额。 */
+export function mergeGiftActivity(previous: GiftActivity | undefined, activity: GiftActivity) {
+  if (previous?.kind !== 'gift' || activity.kind !== 'gift') {
+    return activity;
+  }
+
+  const value = (previous.value ?? 0) + (activity.value ?? 0);
+
+  return {
+    ...activity,
+    count: previous.count + activity.count,
+    value:
+      previous.value === null && activity.value === null ? null : Math.round(value * 100) / 100,
+  };
+}
+
+export function giftItem(activity: GiftActivity): GiftItem {
+  const { platform, viewer, value } = activity;
+  let item: string;
+
+  switch (activity.kind) {
+    case 'gift': {
+      item = `送出 ${activity.giftName} ×${activity.count}`;
+      break;
+    }
+
+    case 'superChat': {
+      item = `醒目留言：「${activity.text}」`;
+      break;
+    }
+
+    case 'guard': {
+      item = `开通${activity.guardName}`;
+      break;
+    }
   }
 
   return {
-    kind: 'gift',
-    platform: activity.platform,
-    viewerId: activity.viewer.id,
-    viewerName: activity.viewer.name,
+    platform,
+    viewerId: viewer.id,
+    viewerName: viewer.name,
     item,
-    value: 'value' in activity ? activity.value : null,
+    value,
   };
 }
 
