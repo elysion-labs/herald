@@ -1,7 +1,7 @@
 import type { LivePlatform } from '@herald/live';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronDown, Zap } from 'lucide-react';
+import { ChevronDown, SquareSlash, Zap } from 'lucide-react';
 
 import {
   DropdownMenu,
@@ -77,8 +77,8 @@ function ProfileItem({
   );
 }
 
-/** 输入框里的快捷指令：一键分析主播资料并整理成通用记忆、总结当前直播。 */
-export function QuickPrompts({
+/** 输入框里的指令：一键分析主播资料并整理成通用记忆、总结当前直播。 */
+export function ComposerCommands({
   conversation,
   disabled,
   side,
@@ -126,15 +126,15 @@ export function QuickPrompts({
           className="composer-action"
           disabled={busy}
         >
-          <Zap />
-          快捷
+          <SquareSlash />
+          指令
           <ChevronDown data-icon="inline-end" />
         </InputGroupButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-52" side={side} align="start">
         <TooltipProvider delayDuration={520}>
           <DropdownMenuGroup>
-            <DropdownMenuLabel>快捷指令</DropdownMenuLabel>
+            <DropdownMenuLabel>指令</DropdownMenuLabel>
             {targets.map(platform => (
               <ProfileItem
                 key={platform}

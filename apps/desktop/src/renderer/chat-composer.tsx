@@ -23,8 +23,8 @@ import {
 import type { Attachment } from '../shared/attachments.ts';
 import type { Conversation } from './assistant-mode.tsx';
 import { ChatModelControls } from './chat-model-controls.tsx';
+import { ComposerCommands } from './composer-commands.tsx';
 import { ContextUsage } from './context-usage.tsx';
-import { QuickPrompts } from './quick-prompts.tsx';
 import { rpc } from './rpc.ts';
 import { useWorkspace } from './workspace-context.ts';
 
@@ -289,7 +289,7 @@ export function ChatComposer({
               event.target.value = '';
             }}
           />
-          <QuickPrompts
+          <ComposerCommands
             conversation={conversation}
             disabled={locked || submitting}
             side={popupSide}
