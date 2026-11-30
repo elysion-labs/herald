@@ -8,6 +8,8 @@ import { rpc } from './rpc.ts';
 export const releaseDialogClassName =
   'max-h-[calc(100dvh-4rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 sm:max-w-2xl';
 
+const releaseCodeOptions = { fontSize: 13, lineHeight: 21, padding: 10, disableLineNumbers: true };
+
 export function ReleaseNotes({
   content,
   baseUrl,
@@ -24,16 +26,20 @@ export function ReleaseNotes({
 
     const href = event.target.closest('a[href]')?.getAttribute('href');
 
-    if (!href || href.startsWith('#')) {
+    if (!href) {
       return;
     }
 
     event.preventDefault();
     const url = URL.parse(href, baseUrl);
 
-    if (url && /^https?:$/.test(url.protocol)) {
-      void rpc.app.openExternal(url.href).catch(() => onError('无法打开链接，请重试。'));
+    if (!url || !/^https?:$/.test(url.protocol)) {
+      onError('无法打开此链接。');
+
+      return;
     }
+
+    void rpc.app.openExternal(url.href).catch(() => onError('无法打开链接，请重试。'));
   }
 
   return (
@@ -47,6 +53,8 @@ export function ReleaseNotes({
         final
         fade={false}
         renderCodeBlocksAsPre
+        codeBlockOptions={releaseCodeOptions}
+        showTooltips={false}
         isDark={document.documentElement.classList.contains('dark')}
       />
     </div>

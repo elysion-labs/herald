@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 
 import { kubaiMixed } from './kubai-colors.ts';
 import { useReminderCards } from './reminders.tsx';
-import { VersionInfo } from './version-info.tsx';
+import { VersionInfoTrigger } from './version-info.tsx';
 import { useConversations } from './workspace-context.ts';
 
 const tabs = [
@@ -113,7 +113,7 @@ export function NavigationRail({
             </TooltipContent>
           </Tooltip>
         ))}
-        <VersionInfo />
+        <VersionInfoTrigger />
       </nav>
     </TooltipProvider>
   );
