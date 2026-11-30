@@ -1508,6 +1508,8 @@ svg.lucide-chevron-down {
 /* 设置的每一行在悬停时铺一层很浅的底色，提示标题和右侧控件属于同一项。
    用负外边距抵消内边距，文字仍与分组标题对齐。 */
 .settings-content :is([data-slot='field'][data-orientation='horizontal'], .settings-row) {
+  /* 有说明文字时 Field 默认顶对齐，设置里让右侧控件和整行垂直居中。 */
+  align-items: center;
   margin: -6px -10px;
   padding: 6px 10px;
   border-radius: calc(var(--radius) - 2px);
