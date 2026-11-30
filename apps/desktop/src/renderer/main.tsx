@@ -461,64 +461,35 @@ function ConversationTitle({ tab }: { tab: DesktopTab }) {
   );
 }
 
-/** 弹幕栏用可折叠面板开合，开合那一刻给面板宽度加上过渡，拖动时不受影响。 */
-function useAnimatedCollapse(open: boolean, setOpen: (open: boolean) => void) {
-  const panel = usePanelRef();
-  const [animating, setAnimating] = useState(false);
-  const mounted = useRef(false);
-
-  useLayoutEffect(() => {
-    const handle = panel.current;
-
-    if (!handle) {
-      return;
-    }
-
-    // 首次挂载直接到位，不播放动画。
-    if (!mounted.current) {
-      mounted.current = true;
-
-      if (!open) {
-        handle.collapse();
-      }
-
-      return;
-    }
-
-    if (open === !handle.isCollapsed()) {
-      return;
-    }
-
-    setAnimating(true);
-    // 先让过渡样式生效，再改变宽度。
-    const frame = requestAnimationFrame(() => (open ? handle.expand() : handle.collapse()));
-    const timer = setTimeout(() => setAnimating(false), 260);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [open, panel]);
-
-  return {
-    panel,
-    animating,
-    // 拖到最窄折叠或拖开时同步开关状态。
-    onResize: () => {
-      const handle = panel.current;
-
-      if (handle && !animating && handle.isCollapsed() === open) {
-        setOpen(!open);
-      }
-    },
-  };
-}
-
 function LivePage() {
   const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
-  const danmaku = useAnimatedCollapse(danmakuOpen, setDanmakuOpen);
+  const danmaku = usePanelRef();
+  const danmakuReveal = useRef<HTMLDivElement>(null);
   const query = useConversations();
   const conversation = query.data?.find(item => item.mode === 'assistant');
+  const hasConversation = Boolean(conversation);
+
+  useLayoutEffect(() => {
+    const panel = danmaku.current;
+
+    if (!panel) {
+      return;
+    }
+
+    if (danmakuOpen) {
+      danmakuReveal.current?.style.removeProperty('--danmaku-closing-width');
+
+      if (panel.isCollapsed()) {
+        panel.expand();
+      }
+    } else if (!panel.isCollapsed()) {
+      danmakuReveal.current?.style.setProperty(
+        '--danmaku-closing-width',
+        `${panel.getSize().inPixels}px`,
+      );
+      panel.collapse();
+    }
+  }, [danmaku, danmakuOpen, hasConversation]);
 
   if (!conversation) {
     return (
@@ -534,9 +505,13 @@ function LivePage() {
     <div className="route-content live-page">
       <ResizablePanelGroup
         className="h-full"
-        data-animating={danmaku.animating || undefined}
         orientation="horizontal"
         id="herald-live"
+        onLayoutChanged={(layout, { isUserInteraction }) => {
+          if (isUserInteraction) {
+            setDanmakuOpen(layout.danmaku > 0);
+          }
+        }}
       >
         <ResizablePanel id="conversation" minSize="300px">
           <div className="relative h-full">
@@ -555,16 +530,17 @@ function LivePage() {
         />
         <ResizablePanel
           id="danmaku"
-          panelRef={danmaku.panel}
+          panelRef={danmaku}
           defaultSize="260px"
           minSize="220px"
           maxSize="30%"
           collapsible
           collapsedSize={0}
-          style={{ overflow: 'hidden' }}
-          onResize={danmaku.onResize}
+          style={{ position: 'relative', overflow: 'visible' }}
         >
-          <DanmakuPanel key={conversation.id} />
+          <div ref={danmakuReveal} className="danmaku-reveal" inert={!danmakuOpen}>
+            <DanmakuPanel key={conversation.id} />
+          </div>
         </ResizablePanel>
       </ResizablePanelGroup>
     </div>

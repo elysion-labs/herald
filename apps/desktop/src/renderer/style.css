@@ -320,37 +320,49 @@ a:focus-visible {
   place-items: center;
 }
 .stage {
-  --secondary-width: 0px;
+  --secondary-width: clamp(216px, 22vw, 280px);
+  --panel-slide-duration: 200ms;
   position: relative;
   display: grid;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  grid-template-columns: var(--secondary-width) minmax(0, 1fr);
+  grid-template-columns: var(--secondary-track, 0px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   margin: 0 8px 8px 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--background);
-  transition: grid-template-columns 200ms var(--ease-out);
 }
 .stage[data-list='true'] {
-  --secondary-width: clamp(216px, 22vw, 280px);
+  --secondary-track: var(--secondary-width);
 }
 .secondary-pane {
+  position: relative;
+  z-index: 2;
   display: flex;
+  width: var(--secondary-width);
   min-width: 0;
   min-height: 0;
   grid-area: 1 / 1;
   flex-direction: column;
   overflow: hidden;
+  background: var(--background);
   box-shadow: inset -1px 0 var(--panel-divider);
 }
+.secondary-pane,
+.danmaku-reveal {
+  translate: 0;
+  transition:
+    translate var(--panel-slide-duration) var(--ease-out),
+    visibility 0s;
+}
 .stage[data-list='false'] > .secondary-pane {
+  translate: -100% 0;
   visibility: hidden;
   interactivity: inert;
-  transition: visibility 0s linear 200ms;
+  transition-delay: 0s, var(--panel-slide-duration);
 }
 .secondary-heading {
   display: flex;
@@ -936,16 +948,26 @@ a:focus-visible {
 .chat-message-content {
   padding-bottom: var(--composer-clearance);
 }
+.danmaku-reveal {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 0 auto;
+  width: 100%;
+  overflow: hidden;
+  background: var(--background);
+}
+.danmaku-reveal[inert] {
+  width: var(--danmaku-closing-width, 0px);
+  translate: 100% 0;
+  visibility: hidden;
+  transition-delay: 0s, var(--panel-slide-duration);
+}
 .danmaku-panel {
   display: flex;
   height: 100%;
   min-width: 220px;
   flex-direction: column;
   animation: fade-in 200ms ease both;
-}
-/* 点开关折叠弹幕栏时播放宽度过渡；拖动分隔条时没有 data-animating，不受影响。 */
-[data-animating] > [data-panel] {
-  transition: flex-grow 240ms var(--ease-out);
 }
 .workbench-divider[data-collapsed] {
   visibility: hidden;
@@ -1559,9 +1581,10 @@ svg.lucide-chevron-down {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage[data-list='false'] > .secondary-pane {
-    transition-delay: 0s;
+  .stage {
+    --panel-slide-duration: 0s;
   }
+
   *,
   *::before,
   *::after {
