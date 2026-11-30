@@ -27,6 +27,12 @@ import { openWorkspaces } from './workspaces.ts';
 
 const appId = 'com.elysionjs.herald';
 
+/**
+ * 原生窗口控件的高度比顶栏（40px）少 1px：Windows 在 125%、150% 等缩放下会把覆盖层向上取整，
+ * 盖住内容面板的上边框。控件区与顶栏同色，少的 1px 看不出来。
+ */
+const titleBarOverlayHeight = 39;
+
 function windowColors() {
   return nativeTheme.shouldUseDarkColors
     ? { color: '#0a0a0b', symbolColor: '#f4f4f5' }
@@ -160,7 +166,7 @@ async function start() {
       minHeight: 580,
       backgroundColor: colors.color,
       titleBarStyle: 'hidden',
-      titleBarOverlay: { ...colors, height: 40 },
+      titleBarOverlay: { ...colors, height: titleBarOverlayHeight },
       autoHideMenuBar: true,
       webPreferences: {
         preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -203,7 +209,7 @@ async function start() {
     const updateColors = () => {
       const next = windowColors();
       window.setBackgroundColor(next.color);
-      window.setTitleBarOverlay({ ...next, height: 40 });
+      window.setTitleBarOverlay({ ...next, height: titleBarOverlayHeight });
     };
 
     nativeTheme.on('updated', updateColors);
