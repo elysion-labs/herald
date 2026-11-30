@@ -13,6 +13,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   Navigate,
   Outlet,
   RouterProvider,
@@ -33,6 +34,7 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Radio,
   Shrink,
   X,
 } from 'lucide-react';
@@ -363,6 +365,14 @@ function Topbar({
       </div>
       <WindowNav />
       <ConversationTitle tab={tab} />
+      {tab !== '/live' && (
+        <Button asChild variant="ghost" size="sm" className="text-muted-foreground rounded-lg">
+          <Link to="/live">
+            <Radio data-icon="inline-start" />
+            返回直播助手
+          </Link>
+        </Button>
+      )}
       <ThemeToggle />
     </header>
   );
