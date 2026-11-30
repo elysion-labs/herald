@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { RPCHandler } from '@orpc/server/message-port';
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray } from 'electron';
 
 import { rpcPortMessage } from '../shared/platforms.ts';
 import { desktopVersion } from '../shared/version.ts';
@@ -36,6 +36,45 @@ async function start() {
   nativeTheme.themeSource = workspaces.settings.theme();
   const updates = createUpdateChecker(desktopVersion, workspaces.settings);
   const voiceModels = createVoiceModels(directory);
+  const iconPath = join(app.getAppPath(), 'resources/herald-app-icon.png');
+  let mainWindow: BrowserWindow | undefined;
+  let isQuitting = false;
+
+  function showWindow() {
+    if (!mainWindow || isQuitting) {
+      return;
+    }
+
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+
+    mainWindow.show();
+    mainWindow.focus();
+  }
+
+  const icon = nativeImage.createFromPath(iconPath);
+  const traySize = process.platform === 'win32' ? 16 : 22;
+  const trayIcon = icon.resize({ width: traySize, height: traySize });
+  trayIcon.addRepresentation({
+    scaleFactor: 2,
+    buffer: icon.resize({ width: traySize * 2, height: traySize * 2 }).toPNG(),
+  });
+  const tray = new Tray(trayIcon);
+  tray.setToolTip('Herald');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示 Herald', click: showWindow },
+      { label: '彻底退出', click: () => app.quit() },
+    ]),
+  );
+  tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+  });
+  app.once('will-quit', () => tray.destroy());
   app.once('before-quit', () => workspaces.dispose());
 
   function createWindow() {
@@ -43,7 +82,7 @@ async function start() {
 
     const window = new BrowserWindow({
       title: 'Herald',
-      icon: join(app.getAppPath(), 'resources/herald-app-icon.png'),
+      icon: iconPath,
       width: 1440,
       height: 920,
       minWidth: 900,
@@ -57,7 +96,17 @@ async function start() {
         sandbox: true,
         contextIsolation: true,
         webviewTag: true,
+        backgroundThrottling: false,
       },
+    });
+
+    mainWindow = window;
+
+    window.on('close', event => {
+      if (!isQuitting) {
+        event.preventDefault();
+        window.hide();
+      }
     });
 
     const contents = window.webContents;
@@ -93,6 +142,7 @@ async function start() {
 
     ipcMain.on(rpcPortMessage, bindPort);
     window.on('closed', () => {
+      mainWindow = undefined;
       nativeTheme.off('updated', updateColors);
       dispose();
       ipcMain.off(rpcPortMessage, bindPort);
