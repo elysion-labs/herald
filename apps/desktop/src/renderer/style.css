@@ -1510,6 +1510,8 @@ svg.lucide-chevron-down {
 .settings-content :is([data-slot='field'][data-orientation='horizontal'], .settings-row) {
   /* 有说明文字时 Field 默认顶对齐，设置里让右侧控件和整行垂直居中。 */
   align-items: center;
+  /* Field 自带 width: 100%，负外边距只会让它左移；改为 auto 才能两侧同样外扩，和子选项右侧对齐。 */
+  width: auto;
   margin: -6px -10px;
   padding: 6px 10px;
   border-radius: calc(var(--radius) - 2px);
