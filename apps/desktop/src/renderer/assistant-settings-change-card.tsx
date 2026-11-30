@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Undo2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 import { AssistantSettingChanges } from './assistant-setting-changes.tsx';
 import { rpc } from './rpc.ts';
@@ -34,29 +33,28 @@ export function AssistantSettingsChangeCard({ change }: { change: AssistantSetti
   const overwritten = undo.data?.overwritten.map(field => assistantSettingFields[field].label);
 
   return (
-    <Card size="sm" className="w-full gap-2 border shadow-none ring-0">
-      <CardHeader className="items-center">
-        <CardTitle className="text-sm">直播助手设置已更新</CardTitle>
-        <CardAction className="self-center">
-          {undone ? (
-            <span className="text-muted-foreground text-xs" role="status">
-              已撤销
-            </span>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={!status.data || undo.isPending}
-              onClick={() => undo.mutate()}
-            >
-              <Undo2 aria-hidden="true" />
-              {undo.isPending ? '正在撤销…' : '撤销'}
-            </Button>
-          )}
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+    <div className="assistant-settings-change-card text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-medium">直播助手设置已更新</h3>
+        {undone ? (
+          <span className="text-muted-foreground text-xs" role="status">
+            已撤销
+          </span>
+        ) : (
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            className="rounded-md"
+            disabled={!status.data || undo.isPending}
+            onClick={() => undo.mutate()}
+          >
+            <Undo2 aria-hidden="true" />
+            {undo.isPending ? '正在撤销…' : '撤销'}
+          </Button>
+        )}
+      </div>
+      <div>
         <AssistantSettingChanges changes={change.changes} />
         {Boolean(overwritten?.length) && (
           <p role="status" className="text-muted-foreground text-xs">
@@ -68,7 +66,7 @@ export function AssistantSettingsChangeCard({ change }: { change: AssistantSetti
             {error.message}
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

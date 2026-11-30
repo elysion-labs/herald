@@ -981,13 +981,16 @@ a:focus-visible {
   scrollbar-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent) transparent;
   overscroll-behavior: contain;
 }
-.suggestion-card {
+.suggestion-card,
+.assistant-settings-change-card {
   display: grid;
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
+}
+.suggestion-card {
   animation: fade-up 220ms var(--ease-out) both;
 }
 /* 待处理的建议用更亮的边框突出，已处理的退到背景里。 */
