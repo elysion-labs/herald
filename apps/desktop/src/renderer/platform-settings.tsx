@@ -2,9 +2,7 @@ import type { LivePlatform } from '@herald/live';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogIn, LogOut, RotateCw } from 'lucide-react';
 
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 
 import { platformLabels, platforms } from '../shared/platforms.ts';
@@ -24,25 +22,22 @@ type Account = Awaited<ReturnType<typeof rpc.platforms.account>>;
 
 export function PlatformSettings({ openLogin }: { openLogin: OpenLogin }) {
   return (
-    <div className="grid gap-4">
+    <div className="settings-stack grid">
       {platforms.map(platform => (
-        <Card key={platform}>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2.5">
-              <Avatar>
-                <AvatarFallback>
-                  <PlatformIcon platform={platform} size={20} />
-                </AvatarFallback>
-              </Avatar>
-              {platformLabels[platform]}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-3">
+        <section key={platform} className="grid gap-4" aria-labelledby={`platform-${platform}`}>
+          <h2
+            id={`platform-${platform}`}
+            className="flex items-center gap-2.5 text-base font-semibold"
+          >
+            <PlatformIcon platform={platform} size={20} />
+            {platformLabels[platform]}
+          </h2>
+          <div className="grid gap-3">
             <PlatformAccount platform={platform} openLogin={openLogin} />
             <Separator />
             <RoomBinding platform={platform} />
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       ))}
     </div>
   );
