@@ -23,17 +23,22 @@ export function allowMicrophone(contents: WebContents, rendererUrl: string) {
     );
   };
 
+  // 只放行应用页面的麦克风和写剪贴板（复制按钮）；其他权限一律拒绝。
   contents.session.setPermissionCheckHandler(
     (requester, permission, _origin, details) =>
-      permission === 'media' && details.mediaType === 'audio' && isRenderer(requester, details),
+      ((permission === 'media' && details.mediaType === 'audio') ||
+        permission === 'clipboard-sanitized-write') &&
+      isRenderer(requester, details),
   );
   contents.session.setPermissionRequestHandler((requester, permission, callback, details) => {
-    callback(
+    const audio =
       permission === 'media' &&
-        'mediaTypes' in details &&
-        details.mediaTypes?.length === 1 &&
-        details.mediaTypes[0] === 'audio' &&
-        isRenderer(requester, details),
+      'mediaTypes' in details &&
+      details.mediaTypes?.length === 1 &&
+      details.mediaTypes[0] === 'audio';
+
+    callback(
+      (audio || permission === 'clipboard-sanitized-write') && isRenderer(requester, details),
     );
   });
 }
