@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { RPCHandler } from '@orpc/server/message-port';
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -49,14 +50,14 @@ async function start() {
   const iconPath = join(app.getAppPath(), 'resources/herald-app-icon.png');
   let mainWindow: BrowserWindow | undefined;
   let isQuitting = false;
-  let isShowingCloseReminder = false;
+  let closeReminder: AbortController | undefined;
 
   async function remindBeforeHiding(window: BrowserWindow) {
-    if (isShowingCloseReminder) {
+    if (closeReminder) {
       return;
     }
 
-    isShowingCloseReminder = true;
+    closeReminder = new AbortController();
 
     try {
       const { response, checkboxChecked } = await dialog.showMessageBox(window, {
@@ -69,6 +70,7 @@ async function start() {
         cancelId: 2,
         checkboxLabel: '不再提醒',
         noLink: true,
+        signal: closeReminder.signal,
       });
 
       if (isQuitting || window.isDestroyed()) {
@@ -87,21 +89,23 @@ async function start() {
     } catch (error) {
       console.warn('处理关闭提醒失败', error);
     } finally {
-      isShowingCloseReminder = false;
+      closeReminder = undefined;
     }
   }
 
   function showWindow() {
-    if (!mainWindow || isQuitting) {
+    if (isQuitting) {
       return;
     }
 
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore();
+    const window = mainWindow ?? createWindow();
+
+    if (window.isMinimized()) {
+      window.restore();
     }
 
-    mainWindow.show();
-    mainWindow.focus();
+    window.show();
+    window.focus();
   }
 
   const icon = nativeImage.createFromPath(iconPath);
@@ -122,11 +126,27 @@ async function start() {
   tray.on('click', showWindow);
   tray.on('double-click', showWindow);
 
-  app.on('before-quit', () => {
+  function beginQuit() {
     isQuitting = true;
-  });
-  app.once('will-quit', () => tray.destroy());
-  app.once('before-quit', () => workspaces.dispose());
+    closeReminder?.abort();
+  }
+
+  function disposeApp() {
+    if (tray.isDestroyed()) {
+      return;
+    }
+
+    tray.destroy();
+    workspaces.dispose();
+  }
+
+  app.on('before-quit', beginQuit);
+  app.once('will-quit', disposeApp);
+
+  // 安装更新时，Electron 会在 before-quit 之前尝试关闭窗口。
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    autoUpdater.on('before-quit-for-update', beginQuit);
+  }
 
   function createWindow() {
     const colors = windowColors();
@@ -169,6 +189,12 @@ async function start() {
       } else {
         void remindBeforeHiding(window);
       }
+    });
+    window.on('session-end', () => {
+      // Windows 注销和关机可能跳过应用级退出事件。
+      beginQuit();
+      window.destroy();
+      disposeApp();
     });
 
     const contents = window.webContents;
@@ -226,14 +252,13 @@ async function start() {
     } else {
       void window.loadFile(rendererFile);
     }
+
+    return window;
   }
 
   createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
+  app.on('activate', showWindow);
+  app.on('second-instance', showWindow);
 }
 
 if (app.requestSingleInstanceLock()) {
