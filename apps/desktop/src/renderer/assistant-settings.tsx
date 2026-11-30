@@ -77,6 +77,7 @@ function useAssistantSettings() {
   });
 
   const save = useMutation({
+    scope: { id: `assistant-settings:${workspaceId}` },
     mutationFn: (input: AssistantSettingsUpdate) =>
       rpc.assistant.saveSettings({ workspaceId, settings: input }),
     onSuccess: () => client.invalidateQueries({ queryKey }),
@@ -525,6 +526,20 @@ function AssistantSettingsCard({
         </CardAction>
       </CardHeader>
       <CardContent className="grid gap-5">
+        <RuleRow
+          id="rule-voice-inject"
+          label="注入语音转写"
+          description="把新识别的句子作为「主播语音」加到本工作区的助手上下文"
+          checked={settings.voice.inject}
+          onCheckedChange={inject => save({ voice: { inject } })}
+        />
+        <RuleRow
+          id="rule-voice-think"
+          label="句尾自动思考"
+          description="说话结束后启动一轮思考。关闭转写注入时，助手会根据已有上下文和新弹幕思考"
+          checked={settings.voice.autoThink}
+          onCheckedChange={autoThink => save({ voice: { autoThink } })}
+        />
         {!platforms.length && (
           <p className="text-muted-foreground text-sm">绑定直播间后可以配置对应的提醒。</p>
         )}

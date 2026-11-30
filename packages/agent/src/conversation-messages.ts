@@ -9,9 +9,60 @@ import type { createLiveAgent, createSessionStore } from './index.ts';
 
 export const reminderType = 'herald-reminder';
 
+export const manualCompactionType = 'herald-manual-compaction';
+
 type SessionEntry = NonNullable<
   ReturnType<NonNullable<ReturnType<ReturnType<typeof createSessionStore>['open']>>['getEntry']>
 >;
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function readManualCompaction(entry: SessionEntry) {
+  if (entry.type !== 'custom' || entry.customType !== manualCompactionType) {
+    return undefined;
+  }
+
+  const data: unknown = entry.data;
+
+  if (
+    data &&
+    typeof data === 'object' &&
+    'tokensBefore' in data &&
+    'tokensAfter' in data &&
+    isTokenCount(data.tokensBefore) &&
+    isTokenCount(data.tokensAfter)
+  ) {
+    return { tokensBefore: data.tokensBefore, tokensAfter: data.tokensAfter };
+  }
+}
+
+export function readConversationUsage(entries: readonly SessionEntry[]) {
+  const totals = { input: 0, output: 0, cost: 0 };
+  let contextTokens: number | null = 0;
+
+  for (const entry of entries) {
+    if (entry.type === 'compaction') {
+      contextTokens = null;
+    } else if (entry.type === 'message' && entry.message.role === 'assistant') {
+      const { usage, stopReason } = entry.message;
+      const input = usage.input + usage.cacheRead + usage.cacheWrite;
+
+      totals.input += input;
+      totals.output += usage.output;
+      totals.cost += usage.cost.total;
+
+      if (stopReason !== 'aborted' && stopReason !== 'error' && input + usage.output > 0) {
+        contextTokens = input + usage.output;
+      }
+    } else {
+      contextTokens = readManualCompaction(entry)?.tokensAfter ?? contextTokens;
+    }
+  }
+
+  return { ...totals, contextTokens };
+}
 
 /** 识别提醒消息：直接追加时是 custom_message，作为一轮输入时是 role 为 custom 的 message。 */
 function reminderEntry(entry: SessionEntry) {
@@ -32,7 +83,7 @@ function reminderEntry(entry: SessionEntry) {
 
 interface HistoryTurn {
   id: string;
-  role: 'user' | 'assistant' | 'reminder';
+  role: 'user' | 'assistant' | 'reminder' | 'system';
   text: string;
   traces: ConversationTrace[];
   images?: string[];
@@ -168,6 +219,19 @@ export function readConversationHistory(entries: readonly SessionEntry[]) {
   );
 
   return entries.flatMap((entry): HistoryTurn[] => {
+    const compaction = readManualCompaction(entry);
+
+    if (compaction) {
+      return [
+        {
+          id: entry.id,
+          role: 'system',
+          text: `已压缩会话（${compaction.tokensBefore} → ${compaction.tokensAfter} tokens）`,
+          traces: [],
+        },
+      ];
+    }
+
     const reminder = reminderEntry(entry);
 
     if (reminder) {

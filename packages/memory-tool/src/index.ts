@@ -435,7 +435,7 @@ export function openMemoryLibrary(directory: string) {
   };
 }
 
-/** 引用主播本轮消息时使用的固定来源 ID；保存时再换成本轮生成的真实来源 ID。 */
+/** 引用主播本轮消息或语音转写时使用的固定来源 ID。 */
 export const streamerSource = 'streamer';
 
 export function createMemoryAgentTools({
@@ -501,7 +501,7 @@ export function createMemoryAgentTools({
       name: 'memory_remember',
       label: '保存记忆',
       // 描述保持固定，避免每轮变化的内容让提示缓存失效。
-      description: `保存有来源的长期记忆。主播提出记忆请求或表达明确的长期偏好、直播约定时，省略 viewerId 保存为通用记忆。只有与观众身份有关的记录才传入 viewerId。答应观众或主播计划之后要做的事，kind 传 todo；其余省略 kind。引用必须是已提供的原文并附上来源 ID：弹幕用弹幕的来源 ID；引用主播本轮的消息时 sourceId 传 "${streamerSource}"，引文必须出现在这条消息中，传入 UID 时消息也必须包含该 UID。`,
+      description: `保存有来源的长期记忆。主播提出记忆请求或表达明确的长期偏好、直播约定时，省略 viewerId 保存为通用记忆。只有与观众身份有关的记录才传入 viewerId。答应观众或主播计划之后要做的事，kind 传 todo；其余省略 kind。引用必须是已提供的原文并附上来源 ID：弹幕用弹幕的来源 ID；引用主播本轮的消息或语音转写时 sourceId 传 "${streamerSource}"，引文必须出现在同一条消息或同一句转写中，传入 UID 时原文也必须包含该 UID。`,
       parameters: Type.Object({
         viewerId: Type.Optional(viewerId),
         platform: Type.Optional(platformChoice),

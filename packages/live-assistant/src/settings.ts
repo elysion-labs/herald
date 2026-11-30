@@ -5,7 +5,6 @@ const platform = z.enum(['bilibili', 'douyin']);
 const enabled = z.boolean();
 const silenceSeconds = z.number().int().min(30).max(1800);
 const periodicMinutes = z.number().int().min(1).max(60);
-/** 新增字段带默认值，旧版本保存的设置仍能解析。 */
 const viewerCooldownMinutes = z.number().int().min(1).max(240);
 const periodicMinMessages = z.number().int().min(1).max(500);
 const giftValue = z.number().min(0).max(100_000);
@@ -61,6 +60,7 @@ export const assistantSettings = z.strictObject({
   liveStart: z.strictObject({ enabled }),
   /** 下播后自动复盘。 */
   liveEnd: z.strictObject({ enabled }),
+  voice: z.strictObject({ inject: enabled, autoThink: enabled }),
   /** 两次提醒之间的最短间隔。 */
   cooldownSeconds: z.number().int().min(15).max(3600),
 });
@@ -74,6 +74,7 @@ export const defaultAssistantSettings: AssistantSettings = {
   periodic: { enabled: false, minutes: 5, minMessages: 3 },
   liveStart: { enabled: true },
   liveEnd: { enabled: true },
+  voice: { inject: true, autoThink: true },
   gifts: { enabled: true, minValue: 10, superChat: true, guard: true, pace: 'balanced' },
   entry: { enabled: true, withMemory: true, guard: true, minBadgeLevel: 20, minPayLevel: 30 },
   welcome: { enabled: false },
@@ -93,6 +94,7 @@ const { shape } = assistantSettings;
 export const assistantSettingsUpdate = z.strictObject({
   liveStart: shape.liveStart.partial().optional(),
   liveEnd: shape.liveEnd.partial().optional(),
+  voice: shape.voice.partial().optional(),
   gifts: shape.gifts.partial().optional(),
   entry: shape.entry.partial().optional(),
   welcome: shape.welcome.partial().optional(),
@@ -115,6 +117,7 @@ type AssistantSettingField = {
 const groupLabels: Record<string, string> = {
   liveStart: '开播话题推荐',
   liveEnd: '下播复盘',
+  voice: '主播语音',
   gifts: '礼物答谢',
   entry: '进场分析',
   welcome: '新观众欢迎',
@@ -128,6 +131,16 @@ const groupLabels: Record<string, string> = {
 export const assistantSettingFields = {
   'liveStart.enabled': { label: '开播话题推荐', range: '布尔值（true 开启，false 关闭）' },
   'liveEnd.enabled': { label: '下播复盘', range: '布尔值（true 开启，false 关闭）' },
+  'voice.inject': {
+    label: '注入语音转写',
+    description: '把本工作区主播的新语音转写加到助手上下文。',
+    range: '布尔值（true 开启，false 关闭）',
+  },
+  'voice.autoThink': {
+    label: '句尾自动思考',
+    description: '主播说话结束后启动一轮思考。',
+    range: '布尔值（true 开启，false 关闭）',
+  },
   'gifts.enabled': { label: '礼物答谢', range: '布尔值（true 开启，false 关闭）' },
   'gifts.minValue': { label: '礼物最低金额', range: '0–100000 元' },
   'gifts.superChat': { label: '醒目留言答谢', range: '布尔值（true 开启，false 关闭）' },
@@ -155,7 +168,7 @@ export const assistantSettingFields = {
   'periodic.minutes': { label: '定时分析间隔', range: '1–60 分钟，整数' },
   'periodic.minMessages': { label: '定时分析的最少弹幕数', range: '1–500 条，整数' },
   cooldownSeconds: { label: '提醒间隔', range: '15–3600 秒，整数' },
-} satisfies Record<AssistantSettingField, { label: string; range: string }>;
+} satisfies Record<AssistantSettingField, { label: string; range: string; description?: string }>;
 
 const settingFields = Object.keys(assistantSettingFields) as AssistantSettingField[];
 
@@ -365,6 +378,7 @@ const currentReminderTrigger = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('periodic'), minutes: z.number(), count: z.number() }),
   z.object({ kind: z.literal('liveStart'), startedAt: z.number() }),
   z.object({ kind: z.literal('liveEnd'), startedAt: z.number(), endedAt: z.number() }),
+  z.object({ kind: z.literal('voice') }),
   z.object({
     kind: z.literal('gift'),
     items: giftItem.array().min(1),
@@ -429,6 +443,7 @@ const summaries: Summary = {
   periodic: trigger => `近 ${trigger.minutes} 分钟 ${trigger.count} 条弹幕`,
   liveStart: trigger => `${liveTime(trigger.startedAt)} 开播`,
   liveEnd: trigger => `${liveTime(trigger.startedAt)} 至 ${liveTime(trigger.endedAt)}`,
+  voice: () => '主播结束说话',
   gift: ({ items }) => {
     const [first] = items;
 

@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { freshDanmaku } from '@herald/danmaku';
@@ -27,6 +28,7 @@ import { platformLogin, workspacePartition } from '../shared/platforms.ts';
 import { attachLoginPortals } from './login.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
+import { createVoiceModels } from './voice-models.ts';
 import { clearPlatformAccount, workspaceSession } from './workspace-session.ts';
 import { openWorkspaces } from './workspaces.ts';
 
@@ -124,6 +126,7 @@ function setup() {
     registry,
     browser as unknown as Parameters<typeof createRouter>[1],
     {} as Parameters<typeof createRouter>[2],
+    createVoiceModels(directory),
   );
 
   const rpc = createRouterClient(router);
@@ -158,7 +161,10 @@ describe('工作区', () => {
       showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
       await expect(rpc.assistant.previewSettingsImport(input)).resolves.toBeNull();
 
-      await rpc.assistant.saveSettings({ ...input, settings: { heat: { enabled: false } } });
+      await rpc.assistant.saveSettings({
+        ...input,
+        settings: { heat: { enabled: false }, voice: { autoThink: false } },
+      });
       showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path });
       await expect(rpc.assistant.exportSettings(input)).resolves.toBe(true);
       expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
@@ -168,6 +174,7 @@ describe('工作区', () => {
         settings: {
           ...defaultAssistantSettings,
           heat: { ...defaultAssistantSettings.heat, enabled: false },
+          voice: { inject: true, autoThink: false },
         },
       });
 
@@ -182,6 +189,7 @@ describe('工作区', () => {
       const preview = (await rpc.assistant.previewSettingsImport(input))!;
 
       expect(preview.changes).toEqual([
+        { field: 'voice.autoThink', before: false, after: true },
         { field: 'gifts.minValue', before: 10, after: 40 },
         { field: 'heat.enabled', before: false, after: true },
       ]);
@@ -208,6 +216,43 @@ describe('工作区', () => {
     }
   });
 
+  it('转写注入和句尾思考可以分别保存，且只影响当前工作区', async () => {
+    const { rpc, directory, close } = setup();
+
+    try {
+      const [current] = await rpc.workspaces.list();
+      const other = await rpc.workspaces.create({ name: '另一个工作区' });
+      const first = { workspaceId: current.id };
+
+      const db = new DatabaseSync(join(directory, 'herald.sqlite'));
+
+      try {
+        db.prepare(
+          "UPDATE workspaces SET assistant = json_remove(assistant, '$.voice') WHERE id = ?",
+        ).run(current.id);
+      } finally {
+        db.close();
+      }
+
+      expect((await rpc.assistant.settings(first)).voice).toEqual({
+        inject: true,
+        autoThink: true,
+      });
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { inject: false } } });
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { autoThink: false } } });
+      expect((await rpc.assistant.settings(first)).voice).toEqual({
+        inject: false,
+        autoThink: false,
+      });
+      expect((await rpc.assistant.settings({ workspaceId: other.id })).voice).toEqual({
+        inject: true,
+        autoThink: true,
+      });
+    } finally {
+      close();
+    }
+  });
+
   it('广播当前工作区的设置变更，并可单独撤销 Agent 改过的字段', async () => {
     const { registry, rpc, close } = setup();
     const [first] = registry.list();
@@ -225,12 +270,17 @@ describe('工作区', () => {
         }),
       ).toThrow('找不到会话');
 
-      const { changeId } = workspace.updateAssistantSettings(conversation.id, {
+      const { changeId, changes } = workspace.updateAssistantSettings(conversation.id, {
         silence: { seconds: 180 },
+        voice: { inject: false },
       });
 
       expect(changeId).toBeTruthy();
-      expect((await watch.next()).value).toMatchObject({ silence: { seconds: 180 } });
+      expect(changes).toContainEqual({ field: 'voice.inject', before: true, after: false });
+      expect((await watch.next()).value).toMatchObject({
+        silence: { seconds: 180 },
+        voice: { inject: false, autoThink: true },
+      });
 
       const change = { ...input, changeId: changeId! };
       const foreignChange = { workspaceId: second.id, changeId: change.changeId };
@@ -248,7 +298,7 @@ describe('工作区', () => {
 
       await rpc.assistant.saveSettings({
         ...input,
-        settings: { silence: { seconds: 300, enabled: false } },
+        settings: { silence: { seconds: 300, enabled: false }, voice: { autoThink: false } },
       });
       expect((await watch.next()).value).toMatchObject({
         silence: { seconds: 300, enabled: false },
@@ -259,6 +309,7 @@ describe('工作区', () => {
       });
       expect((await watch.next()).value).toMatchObject({
         silence: { seconds: 120, enabled: false },
+        voice: { inject: true, autoThink: false },
       });
       await expect(rpc.assistant.settingsChangeStatus(change)).resolves.toEqual({ undone: true });
 
@@ -284,6 +335,7 @@ describe('工作区', () => {
         registry,
         browser as unknown as Parameters<typeof createRouter>[1],
         {} as Parameters<typeof createRouter>[2],
+        createVoiceModels(directory),
       );
 
       const rpc = createRouterClient(router);

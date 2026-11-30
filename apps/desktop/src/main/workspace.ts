@@ -19,6 +19,7 @@ import { openLiveSessionIndex } from './live-session-index.ts';
 import type { openModelSettings } from './model-settings.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { openSessionIndex } from './session-index.ts';
+import { createVoiceContext } from './voice-context.ts';
 import { openWorkspaceAssistantSettings } from './workspace-assistant-settings.ts';
 
 export type { ConversationMode } from './session-index.ts';
@@ -47,10 +48,17 @@ export function openWorkspace({
   const rooms = openLiveRooms(db, id);
   const danmaku = openDanmakuStore(db, id);
   const unsubscribe = rooms.onMessage(message => danmaku.add(message));
-  const assistantSettings = openWorkspaceAssistantSettings(db, id);
-
   const sessions = openSessionIndex(db, directory, id);
   const liveSessions = openLiveSessionIndex(db, id, sessions, danmaku);
+  const voice = createVoiceContext();
+
+  const assistantSettings = openWorkspaceAssistantSettings(db, id, settings => {
+    if (!settings.voice.inject) {
+      voice.clear();
+    }
+  });
+
+  const { getAssistantSettings } = assistantSettings;
 
   /** 过长的文档全文存在工作区里：agent 的 read 工具只能访问工作区目录。 */
   function saveDocument(name: string, markdown: string) {
@@ -77,7 +85,7 @@ export function openWorkspace({
     currentModel: conversationId => models.current(conversationId),
     agentSettings: settings.agent,
     assistantSettings: {
-      get: assistantSettings.getAssistantSettings,
+      get: getAssistantSettings,
       update: assistantSettings.updateAssistantSettings,
     },
     onRunEnd,
@@ -94,6 +102,8 @@ export function openWorkspace({
       ),
     readDanmaku: conversationId =>
       readDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
+    readVoice: conversationId =>
+      getAssistantSettings().voice.inject ? voice.read(conversationId) : undefined,
   });
 
   return {
@@ -105,6 +115,11 @@ export function openWorkspace({
     ...liveSessions,
     ...runtime,
     ...assistantSettings,
+    addVoice(id: string, sentences: readonly string[]) {
+      if (sentences.length && getAssistantSettings().voice.inject) {
+        voice.add(id, sentences);
+      }
+    },
     list() {
       const bound = rooms.boundPlatforms();
 

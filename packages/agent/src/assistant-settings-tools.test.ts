@@ -6,7 +6,10 @@ import { createAssistantSettingsTools } from './assistant-settings-tools.ts';
 
 describe('直播助手设置工具', () => {
   it('返回设置及中文字段说明，并使用同一套部分更新规则', async () => {
-    const changes = [{ field: 'gifts.enabled', before: true, after: false }] as const;
+    const changes = [
+      { field: 'gifts.enabled', before: true, after: false },
+      { field: 'voice.inject', before: true, after: false },
+    ] as const;
 
     const access = {
       get: () => defaultAssistantSettings,
@@ -14,15 +17,20 @@ describe('直播助手设置工具', () => {
     };
 
     const [get, update] = createAssistantSettingsTools(access, 'session', true);
-    const patch = { gifts: { enabled: false } };
+    const patch = { gifts: { enabled: false }, voice: { inject: false } };
 
     const result = await get.execute('get', {}, undefined, undefined, {} as never);
     expect(result.details).toMatchObject({
       settings: defaultAssistantSettings,
-      fields: { 'gifts.enabled': { label: '礼物答谢' } },
+      fields: {
+        'gifts.enabled': { label: '礼物答谢' },
+        'voice.inject': { label: '注入语音转写' },
+        'voice.autoThink': { label: '句尾自动思考' },
+      },
     });
     expect(Check(update.parameters, patch)).toBe(true);
     expect(Check(update.parameters, { gifts: { token: 'secret' } })).toBe(false);
+    expect(Check(update.parameters, { voice: { microphone: 'demo' } })).toBe(false);
 
     await expect(
       update.execute('update', patch, undefined, undefined, {} as never),

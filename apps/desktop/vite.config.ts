@@ -1,6 +1,7 @@
 /// <reference types="veldorajs/node" />
 
 import { hash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from '@byc/vp-config';
 import tailwindcss from '@tailwindcss/vite';
@@ -47,6 +48,12 @@ export default defineConfig(
     veldora: {
       main: {
         build: {
+          rolldownOptions: {
+            input: {
+              index: fileURLToPath(new URL('./src/main/index.ts', import.meta.url)),
+              'voice-worker': fileURLToPath(new URL('./src/main/voice-worker.ts', import.meta.url)),
+            },
+          },
           externalizeDeps: {
             exclude: Object.keys(desktopPackage.dependencies).filter(name =>
               name.startsWith('@herald/'),

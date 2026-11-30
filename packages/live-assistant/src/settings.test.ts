@@ -58,6 +58,11 @@ describe('直播助手设置文件', () => {
     expect(() =>
       parseAssistantSettingsFile(JSON.stringify({ ...file, settings: { heat: null } })),
     ).toThrow('热度变化');
+    expect(() =>
+      parseAssistantSettingsFile(
+        JSON.stringify({ ...file, settings: { voice: { inject: '开' } } }),
+      ),
+    ).toThrow('注入语音转写');
   });
 });
 

@@ -14,7 +14,11 @@ import { and, eq } from 'drizzle-orm';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 
-export function openWorkspaceAssistantSettings(db: Database, workspaceId: string) {
+export function openWorkspaceAssistantSettings(
+  db: Database,
+  workspaceId: string,
+  onChange: (settings: AssistantSettings) => void,
+) {
   const { workspaces, conversations, assistantSettingsChanges } = schema;
   const inWorkspace = eq(workspaces.id, workspaceId);
   const events = new EventEmitter<{ change: [] }>();
@@ -29,6 +33,11 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
 
   function writeSettings(assistant: AssistantSettings) {
     db.update(workspaces).set({ assistant }).where(inWorkspace).run();
+  }
+
+  function notifyChange(settings: AssistantSettings) {
+    onChange(settings);
+    events.emit('change');
   }
 
   function findChange(id: string) {
@@ -57,7 +66,7 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
 
       if (diffAssistantSettings(current, assistant).length) {
         writeSettings(assistant);
-        events.emit('change');
+        notifyChange(assistant);
       }
 
       return assistant;
@@ -88,7 +97,7 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
         writeSettings(assistant);
         db.insert(assistantSettingsChanges).values({ id: changeId, conversationId, changes }).run();
       });
-      events.emit('change');
+      notifyChange(assistant);
 
       return { changeId, changes };
     },
@@ -114,7 +123,7 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
           .where(eq(assistantSettingsChanges.id, id))
           .run();
       });
-      events.emit('change');
+      notifyChange(settings);
 
       return { undone: true, overwritten };
     },
