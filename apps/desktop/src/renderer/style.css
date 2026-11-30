@@ -1023,10 +1023,7 @@ a:focus-visible {
 .suggestion-card {
   animation: fade-up 220ms var(--ease-out) both;
 }
-/* 待处理的建议用更亮的边框突出，已处理的退到背景里。 */
-.suggestion-card[data-state='ready'] {
-  border-color: color-mix(in srgb, var(--foreground) 18%, var(--border));
-}
+/* 所有建议卡片用同一种边框；已处理的只去掉底色，退到背景里。 */
 .suggestion-card[data-state='resolved'] {
   gap: 0;
   padding-block: 8px;
