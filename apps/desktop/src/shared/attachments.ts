@@ -12,6 +12,16 @@ export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 const textExtensions =
   /\.(?:txt|md|markdown|json|jsonl|csv|tsv|log|ya?ml|toml|ini|xml|html?|css|[cm]?[jt]sx?|py|rs|go|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|sql|srt|vtt|lrc)$/i;
 
+/** Word、Excel 文档在主进程转换为 Markdown 后交给 agent。 */
+const documentExtensions = /\.(?:docx|xlsx)$/i;
+
+/** 文档转换后超过这个长度时只内联开头，完整内容保存到工作区文件。 */
+export const maxInlineDocumentChars = 40_000;
+
+export function isDocumentAttachment(name: string) {
+  return documentExtensions.test(name);
+}
+
 export function isImageAttachment(mimeType: string) {
   return (imageTypes as readonly string[]).includes(mimeType);
 }

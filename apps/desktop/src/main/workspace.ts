@@ -1,4 +1,5 @@
-import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createConversationRuntime } from '@herald/agent';
@@ -43,6 +44,23 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
 
   const sessions = openSessionIndex(db, directory, id);
   const liveSessions = openLiveSessionIndex(db, id, sessions, danmaku);
+
+  /** 过长的文档全文存在工作区里：agent 的 read 工具只能访问工作区目录。 */
+  function saveDocument(name: string, markdown: string) {
+    const folder = join(directory, 'attachments');
+    mkdirSync(folder, { recursive: true });
+
+    const stem = name
+      .replace(/\.[^.]+$/, '')
+      .replaceAll(/[^\p{L}\p{N}_-]+/gu, '-')
+      .slice(0, 60);
+
+    const date = new Date().toISOString().slice(0, 10);
+    const file = `${date}-${randomUUID().slice(0, 8)}-${stem || 'document'}.md`;
+    writeFileSync(join(folder, file), markdown);
+
+    return `attachments/${file}`;
+  }
 
   const runtime = createConversationRuntime({
     store: sessions.store,
@@ -105,7 +123,7 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
 
       return models.saveChoice(id, choice);
     },
-    send(
+    async send(
       id: string,
       { text, attachments }: { text: string; attachments: readonly Attachment[] },
       tools: AgentTools,
@@ -113,7 +131,9 @@ export function openWorkspace({ db, id, directory, agentDir, settings, models }:
     ) {
       sessions.conversation(id);
 
-      return runtime.send(id, prepareConversationInput(text, attachments), tools, publish);
+      const input = await prepareConversationInput(text, attachments, { saveDocument });
+
+      return runtime.send(id, input, tools, publish);
     },
     dispose() {
       unsubscribe();

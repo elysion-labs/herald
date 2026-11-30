@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/input-group';
 
 import {
+  isDocumentAttachment,
   isImageAttachment,
   isTextAttachment,
   maxAttachmentBytes,
@@ -43,12 +44,12 @@ function validate(file: File) {
     return `${file.name} 超过 10 MB`;
   }
 
-  if (isImageAttachment(file.type)) {
+  if (isImageAttachment(file.type) || isDocumentAttachment(file.name)) {
     return undefined;
   }
 
   if (!isTextAttachment(file.name, file.type)) {
-    return `暂不支持 ${file.name}：只能发送图片或文本类文件`;
+    return `暂不支持 ${file.name}：只能发送图片、Word、Excel 或文本类文件`;
   }
 
   return file.size > maxTextAttachmentBytes ? `${file.name} 超过 512 KB` : undefined;
