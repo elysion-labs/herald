@@ -2,7 +2,16 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { RPCHandler } from '@orpc/server/message-port';
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  Tray,
+} from 'electron';
 
 import { rpcPortMessage } from '../shared/platforms.ts';
 import { desktopVersion } from '../shared/version.ts';
@@ -12,6 +21,7 @@ import { allowMicrophone } from './microphone-permission.ts';
 import { createRouter } from './router.ts';
 import { createUpdateChecker } from './update-checker.ts';
 import { createVoiceModels } from './voice-models.ts';
+import { windowCloseAction } from './window-close.ts';
 import { openWorkspaces } from './workspaces.ts';
 
 const appId = 'com.elysionjs.herald';
@@ -39,6 +49,47 @@ async function start() {
   const iconPath = join(app.getAppPath(), 'resources/herald-app-icon.png');
   let mainWindow: BrowserWindow | undefined;
   let isQuitting = false;
+  let isShowingCloseReminder = false;
+
+  async function remindBeforeHiding(window: BrowserWindow) {
+    if (isShowingCloseReminder) {
+      return;
+    }
+
+    isShowingCloseReminder = true;
+
+    try {
+      const { response, checkboxChecked } = await dialog.showMessageBox(window, {
+        type: 'info',
+        title: 'Herald',
+        message: 'Herald 将最小化到系统托盘继续运行',
+        detail: '如需彻底退出，请在托盘图标上右键选择「彻底退出」。',
+        buttons: ['最小化到托盘', '彻底退出', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+        checkboxLabel: '不再提醒',
+        noLink: true,
+      });
+
+      if (isQuitting || window.isDestroyed()) {
+        return;
+      }
+
+      if (response === 0) {
+        if (checkboxChecked) {
+          workspaces.settings.saveWindow({ remindOnClose: false });
+        }
+
+        window.hide();
+      } else if (response === 1) {
+        app.quit();
+      }
+    } catch (error) {
+      console.warn('处理关闭提醒失败', error);
+    } finally {
+      isShowingCloseReminder = false;
+    }
+  }
 
   function showWindow() {
     if (!mainWindow || isQuitting) {
@@ -103,9 +154,20 @@ async function start() {
     mainWindow = window;
 
     window.on('close', event => {
-      if (!isQuitting) {
-        event.preventDefault();
+      if (isQuitting) {
+        return;
+      }
+
+      event.preventDefault();
+
+      const action = windowCloseAction(workspaces.settings.window());
+
+      if (action === 'quit') {
+        queueMicrotask(() => app.quit());
+      } else if (action === 'hide') {
         window.hide();
+      } else {
+        void remindBeforeHiding(window);
       }
     });
 

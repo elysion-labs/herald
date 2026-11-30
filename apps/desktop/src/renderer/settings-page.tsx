@@ -4,6 +4,7 @@ import {
   Bot,
   FileText,
   Mic,
+  PanelTop,
   RadioTower,
   SlidersHorizontal,
   Volume2,
@@ -16,6 +17,7 @@ import { ModelSettings } from './model-settings.tsx';
 import { NotificationSettingsPanel } from './notification-settings.tsx';
 import { PlatformSettings } from './platform-settings.tsx';
 import { VoiceSettingsPanel } from './voice-settings.tsx';
+import { WindowSettingsPanel } from './window-settings.tsx';
 
 const groups = [
   {
@@ -28,6 +30,7 @@ const groups = [
   {
     label: '全局',
     items: [
+      { id: 'window', label: '窗口', icon: PanelTop, content: WindowSettingsPanel },
       { id: 'models', label: '模型', icon: SlidersHorizontal, content: ModelSettings },
       { id: 'prompt', label: '系统提示词', icon: FileText, content: SystemPromptSettings },
       { id: 'agent', label: 'Agent 能力', icon: Bot, content: AgentCapabilitySettings },

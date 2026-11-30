@@ -28,6 +28,7 @@ import {
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import { voiceChunkSize, voiceSettings } from '../shared/voice-settings.ts';
+import { windowSettings } from '../shared/window-settings.ts';
 import { themeSource } from './app-settings.ts';
 import { exportAssistantSettings, readAssistantSettingsImport } from './assistant-settings-file.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
@@ -412,6 +413,10 @@ export function createRouter(
 
         return nativeTheme.shouldUseDarkColors;
       }),
+      window: os.handler(() => settings.window()),
+      saveWindow: os
+        .input(windowSettings.partial())
+        .handler(({ input }) => settings.saveWindow(input)),
       voice: os.handler(() => settings.voice()),
       saveVoice: os
         .input(voiceSettings.partial())

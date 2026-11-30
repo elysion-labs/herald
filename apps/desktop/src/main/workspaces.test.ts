@@ -362,6 +362,25 @@ describe('工作区', () => {
     }
   });
 
+  it('窗口设置更新保留未修改的字段', async () => {
+    const { registry, rpc, close } = setup();
+
+    try {
+      expect(await rpc.settings.window()).toEqual({ closeToTray: true, remindOnClose: true });
+      registry.settings.saveWindow({ remindOnClose: false });
+      expect(await rpc.settings.saveWindow({ closeToTray: false })).toEqual({
+        closeToTray: false,
+        remindOnClose: false,
+      });
+      expect(await rpc.settings.saveWindow({ remindOnClose: true })).toEqual({
+        closeToTray: false,
+        remindOnClose: true,
+      });
+    } finally {
+      close();
+    }
+  });
+
   it('重开应用后仍记得每个跳过的版本', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'herald-updates-'));
 
