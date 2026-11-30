@@ -14,7 +14,10 @@ import {
 } from './settings.ts';
 
 type HostOverrides = Partial<
-  Pick<AssistantHost<string[]>, 'activeConversation' | 'isRunning' | 'settings' | 'viewerFacts'>
+  Pick<
+    AssistantHost<string[]>,
+    'activeConversation' | 'isRunning' | 'settings' | 'viewerFacts' | 'voiceConversation'
+  >
 >;
 
 function setup(id: string, overrides: HostOverrides = {}) {
@@ -91,6 +94,88 @@ function setup(id: string, overrides: HostOverrides = {}) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+it('关闭关注词后不再发送已有的待处理提醒', async () => {
+  vi.useFakeTimers();
+  let busy = true;
+  let enabled = true;
+
+  const { assistant, events, remind } = setup('workspace', {
+    isRunning: () => busy,
+    settings: () => ({ ...defaultAssistantSettings, keywords: { enabled, words: ['抽奖'] } }),
+  });
+
+  try {
+    events.emit('message', {
+      platform: 'bilibili',
+      authorId: '123',
+      authorName: '观众',
+      text: '要抽奖吗',
+      receivedAt: Date.now(),
+    });
+    enabled = false;
+    busy = false;
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).not.toHaveBeenCalled();
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('在助手空闲且主播停止说话后，将多次句尾合并成一轮', async () => {
+  vi.useFakeTimers();
+  let busy = true;
+
+  const { assistant, remind } = setup('assistant', {
+    activeConversation: () => undefined,
+    voiceConversation: () => 'assistant',
+    isRunning: () => busy,
+    settings: () => ({ ...defaultAssistantSettings, voice: { inject: false, autoThink: true } }),
+  });
+
+  try {
+    assistant.voice('assistant', { speaking: false, ended: true });
+    assistant.voice('assistant', { speaking: false, ended: true });
+    assistant.voice('assistant', { speaking: true, ended: false });
+    busy = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).not.toHaveBeenCalled();
+    assistant.voice('assistant', { speaking: false, ended: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).toHaveBeenCalledExactlyOnceWith(
+      'assistant',
+      { kind: 'voice' },
+      expect.any(Function),
+    );
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('禁止已关闭或属于上一场会话的句尾触发', async () => {
+  vi.useFakeTimers();
+  let current = 'previous';
+  let enabled = true;
+
+  const { assistant, remind } = setup('assistant', {
+    voiceConversation: () => current,
+    isRunning: id => id === 'previous',
+    settings: () => ({ ...defaultAssistantSettings, voice: { inject: true, autoThink: enabled } }),
+  });
+
+  try {
+    assistant.voice('previous', { speaking: false, ended: true });
+    current = 'current';
+    await vi.advanceTimersByTimeAsync(5000);
+    enabled = false;
+    assistant.voice('current', { speaking: false, ended: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).not.toHaveBeenCalled();
+  } finally {
+    assistant.dispose();
+  }
+});
 
 it('按工作区合并定时统计，互动提醒保留事件平台', async () => {
   vi.useFakeTimers();

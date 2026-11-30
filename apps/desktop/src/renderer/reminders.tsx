@@ -5,7 +5,7 @@ import type { Suggestion } from '@herald/live-assistant/suggestion';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import BellRing from 'kubai-icons-react/icons/bell-ring';
-import { CircleAlert, LoaderCircle, X } from 'lucide-react';
+import { CircleAlert, LoaderCircle, Mic, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -67,6 +67,7 @@ const triggerLabels: Record<ReminderTrigger['kind'], string> = {
   periodic: '弹幕分析',
   liveStart: '开播话题',
   liveEnd: '下播复盘',
+  voice: '句尾自动思考',
   gift: '答谢',
   entry: '进场分析',
   welcome: '新观众',
@@ -308,15 +309,14 @@ export function ReminderItem({
   const summary = describeTrigger(trigger);
 
   const label = reminderLabel(trigger);
+  const isVoice = trigger.kind === 'voice';
 
   return (
     <div className="reminder-item mx-auto flex w-full max-w-3xl items-center gap-2 px-6 pb-3">
       <span className="bg-secondary/70 flex min-w-0 items-center gap-2 rounded-full py-1 pr-3 pl-1.5 text-xs">
-        {platform ? (
-          <PlatformIcon platform={platform} size={16} />
-        ) : (
-          <BellRing size={16} color="#F59E0B" className="shrink-0" />
-        )}
+        {platform && <PlatformIcon platform={platform} size={16} />}
+        {isVoice && <Mic className="size-4 shrink-0" aria-hidden="true" />}
+        {!platform && !isVoice && <BellRing size={16} color="#F59E0B" className="shrink-0" />}
         <span className="text-foreground/90 shrink-0 font-medium">{label}</span>
         <span className="text-muted-foreground min-w-0 truncate" title={summary}>
           {summary}
@@ -325,7 +325,7 @@ export function ReminderItem({
       {live && (
         <span className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs">
           <LoaderCircle className="size-3.5 animate-spin" />
-          正在根据弹幕准备建议
+          {isVoice ? '正在思考' : '正在根据弹幕准备建议'}
         </span>
       )}
     </div>

@@ -24,7 +24,16 @@ import Lightbulb from 'kubai-icons-react/icons/lightbulb';
 import Messages from 'kubai-icons-react/icons/messages';
 import SkillsIcon from 'kubai-icons-react/icons/sparkles';
 import Tv from 'kubai-icons-react/icons/tv';
-import { ArrowLeft, ArrowRight, LoaderCircle, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  LoaderCircle,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Shrink,
+  X,
+} from 'lucide-react';
 import {
   Activity,
   createContext,
@@ -62,6 +71,7 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { attachmentPattern } from '../shared/attachments.ts';
 import { LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
 import type { Conversation } from './assistant-mode.tsx';
+import { AssistantSettingsChangeCard } from './assistant-settings-change-card.tsx';
 import { BrowserPane } from './browser-pane.tsx';
 import { AttachmentChip, ChatComposer } from './chat-composer.tsx';
 import type { ComposerMessage } from './chat-composer.tsx';
@@ -751,6 +761,10 @@ function UserTurn({
 
 type AssistantSegment =
   | { kind: 'trace'; traces: ChatTrace[] }
+  | {
+      kind: 'settings-change';
+      change: NonNullable<Extract<ChatTrace, { kind: 'tool' }>['settingsChange']>;
+    }
   | { kind: 'suggestion'; inputs: string[] }
   | { kind: 'text'; text: string };
 
@@ -765,7 +779,9 @@ function assistantSegments(turns: readonly ChatTurnData[]) {
     for (const trace of turn.traces) {
       const last = segments.at(-1);
 
-      if (trace.kind === 'tool' && trace.name === suggestToolName) {
+      if (trace.kind === 'tool' && trace.settingsChange) {
+        segments.push({ kind: 'settings-change', change: trace.settingsChange });
+      } else if (trace.kind === 'tool' && trace.name === suggestToolName) {
         if (last?.kind === 'suggestion') {
           last.inputs.push(trace.input);
         } else {
@@ -819,6 +835,12 @@ function AssistantTurn({
             return <SuggestionSegment key={index} inputs={segment.inputs} />;
           }
 
+          if (segment.kind === 'settings-change') {
+            return (
+              <AssistantSettingsChangeCard key={segment.change.changeId} change={segment.change} />
+            );
+          }
+
           return <ChatMarkdown key={index} content={segment.text} streaming={live} />;
         })}
       </MessageContent>
@@ -860,6 +882,15 @@ function HistoryItem({ entry }: { entry: HistoryEntry }) {
 
   if (message.role === 'reminder') {
     return message.trigger ? <ReminderItem trigger={message.trigger} /> : null;
+  }
+
+  if (message.role === 'system') {
+    return (
+      <p className="text-muted-foreground mx-auto my-3 flex max-w-3xl items-center justify-center gap-1.5 px-6 text-xs">
+        <Shrink className="size-3.5 shrink-0" aria-hidden="true" />
+        {message.text}
+      </p>
+    );
   }
 
   return <UserTurn text={message.text} images={message.images} />;
@@ -1058,6 +1089,21 @@ function ChatSession({ id }: { id: string }) {
   const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
+  const compactionKey = [...workspaceKey(workspaceId), 'compact', id];
+  const compacting = useIsMutating({ mutationKey: compactionKey }) > 0;
+
+  const compact = useMutation({
+    mutationKey: compactionKey,
+    mutationFn: () => rpc.conversations.compact({ workspaceId, id }),
+    async onSuccess(result) {
+      if (result.status === 'compacted') {
+        await Promise.all([
+          queryClient.invalidateQueries(historyQuery),
+          queryClient.invalidateQueries({ queryKey: usageKey(workspaceId, id) }),
+        ]);
+      }
+    },
+  });
 
   const send = useMutation({
     async mutationFn(message: ComposerMessage) {
@@ -1083,6 +1129,8 @@ function ChatSession({ id }: { id: string }) {
   const centered =
     !startOverlay.visible && history.data?.length === 0 && !send.isPending && !reminder;
 
+  const busy = send.isPending || compacting;
+
   useComposerPlacement(chatBody, composer, centered);
 
   return (
@@ -1107,12 +1155,15 @@ function ChatSession({ id }: { id: string }) {
             id={id}
             conversation={conversation}
             input={input}
-            busy={send.isPending}
-            locked={send.isPending || savingModel}
+            busy={busy}
+            locked={busy || savingModel}
+            compacting={compacting}
+            compactDisabled={Boolean(reminder)}
             centered={centered}
             sendError={send.error}
             onDismissError={send.reset}
             onSend={message => send.mutateAsync(message)}
+            onCompact={() => compact.mutateAsync()}
           />
         </div>
       </div>

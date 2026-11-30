@@ -1,13 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { freshDanmaku } from '@herald/danmaku';
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
+import {
+  createAssistantSettingsFile,
+  defaultAssistantSettings,
+} from '@herald/live-assistant/settings';
 import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -15,15 +28,19 @@ import { platformLogin, workspacePartition } from '../shared/platforms.ts';
 import { attachLoginPortals } from './login.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
+import { createVoiceModels } from './voice-models.ts';
 import { clearPlatformAccount, workspaceSession } from './workspace-session.ts';
 import { openWorkspaces } from './workspaces.ts';
 
-const { fromPartition } = vi.hoisted(() => ({
+const { fromPartition, showOpenDialog, showSaveDialog } = vi.hoisted(() => ({
   fromPartition: vi.fn<(partition: string) => ReturnType<typeof accountSession>>(),
+  showOpenDialog: vi.fn(),
+  showSaveDialog: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
   app: { getAppPath: () => fileURLToPath(new URL('../../', import.meta.url)) },
+  dialog: { showOpenDialog, showSaveDialog },
   safeStorage: {},
   session: { fromPartition },
   shell: {},
@@ -108,6 +125,8 @@ function setup() {
   const { router, dispose } = createRouter(
     registry,
     browser as unknown as Parameters<typeof createRouter>[1],
+    {} as Parameters<typeof createRouter>[2],
+    createVoiceModels(directory),
     { startup: vi.fn(), check: vi.fn(), skip: registry.settings.skipVersion },
   );
 
@@ -117,6 +136,7 @@ function setup() {
     registry,
     rpc,
     browser,
+    directory,
     close(this: void) {
       dispose();
       registry.dispose();
@@ -129,6 +149,182 @@ beforeEach(() => fromPartition.mockReset().mockImplementation(() => accountSessi
 afterEach(() => vi.restoreAllMocks());
 
 describe('工作区', () => {
+  it('经文件对话框导出和预览，仅在确认时写入选定的工作区', async () => {
+    const { registry, rpc, directory, close } = setup();
+    const [first] = registry.list();
+    const second = registry.create('其他工作区');
+    const input = { workspaceId: first.id };
+    const path = join(directory, 'assistant-settings.json');
+
+    try {
+      showSaveDialog.mockResolvedValueOnce({ canceled: true });
+      await expect(rpc.assistant.exportSettings(input)).resolves.toBe(false);
+      showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+      await expect(rpc.assistant.previewSettingsImport(input)).resolves.toBeNull();
+
+      await rpc.assistant.saveSettings({
+        ...input,
+        settings: { heat: { enabled: false }, voice: { autoThink: false } },
+      });
+      showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path });
+      await expect(rpc.assistant.exportSettings(input)).resolves.toBe(true);
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+        app: 'herald',
+        kind: 'assistant-settings',
+        version: 1,
+        settings: {
+          ...defaultAssistantSettings,
+          heat: { ...defaultAssistantSettings.heat, enabled: false },
+          voice: { inject: true, autoThink: false },
+        },
+      });
+
+      writeFileSync(
+        path,
+        JSON.stringify({
+          ...createAssistantSettingsFile(defaultAssistantSettings),
+          settings: { gifts: { minValue: 40 } },
+        }),
+      );
+      showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [path] });
+      const preview = (await rpc.assistant.previewSettingsImport(input))!;
+
+      expect(preview.changes).toEqual([
+        { field: 'voice.autoThink', before: false, after: true },
+        { field: 'gifts.minValue', before: 10, after: 40 },
+        { field: 'heat.enabled', before: false, after: true },
+      ]);
+      await expect(rpc.assistant.settings(input)).resolves.toMatchObject({
+        gifts: { minValue: 10 },
+      });
+
+      await rpc.assistant.saveSettings({ ...input, settings: { cooldownSeconds: 90 } });
+      await expect(
+        rpc.assistant.applySettingsImport({ ...input, ...preview }),
+      ).rejects.toMatchObject({
+        code: 'CONFLICT',
+      });
+
+      const { current, settings } = (await rpc.assistant.previewSettingsImport(input))!;
+      await expect(
+        rpc.assistant.applySettingsImport({ ...input, current, settings }),
+      ).resolves.toEqual(settings);
+      await expect(rpc.assistant.settings({ workspaceId: second.id })).resolves.toEqual(
+        defaultAssistantSettings,
+      );
+    } finally {
+      close();
+    }
+  });
+
+  it('转写注入和句尾思考可以分别保存，且只影响当前工作区', async () => {
+    const { rpc, directory, close } = setup();
+
+    try {
+      const [current] = await rpc.workspaces.list();
+      const other = await rpc.workspaces.create({ name: '另一个工作区' });
+      const first = { workspaceId: current.id };
+
+      const db = new DatabaseSync(join(directory, 'herald.sqlite'));
+
+      try {
+        db.prepare(
+          "UPDATE workspaces SET assistant = json_remove(assistant, '$.voice') WHERE id = ?",
+        ).run(current.id);
+      } finally {
+        db.close();
+      }
+
+      expect((await rpc.assistant.settings(first)).voice).toEqual({
+        inject: true,
+        autoThink: true,
+      });
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { inject: false } } });
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { autoThink: false } } });
+      expect((await rpc.assistant.settings(first)).voice).toEqual({
+        inject: false,
+        autoThink: false,
+      });
+      expect((await rpc.assistant.settings({ workspaceId: other.id })).voice).toEqual({
+        inject: true,
+        autoThink: true,
+      });
+    } finally {
+      close();
+    }
+  });
+
+  it('广播当前工作区的设置变更，并可单独撤销 Agent 改过的字段', async () => {
+    const { registry, rpc, close } = setup();
+    const [first] = registry.list();
+    const second = registry.create('其他工作区');
+    const workspace = registry.get(first.id);
+    const conversation = workspace.create();
+    const input = { workspaceId: first.id };
+    const watch = await rpc.assistant.watchSettings(input);
+
+    try {
+      expect((await watch.next()).value).toEqual(defaultAssistantSettings);
+      expect(() =>
+        workspace.updateAssistantSettings(registry.get(second.id).create().id, {
+          silence: { seconds: 600 },
+        }),
+      ).toThrow('找不到会话');
+
+      const { changeId, changes } = workspace.updateAssistantSettings(conversation.id, {
+        silence: { seconds: 180 },
+        voice: { inject: false },
+      });
+
+      expect(changeId).toBeTruthy();
+      expect(changes).toContainEqual({ field: 'voice.inject', before: true, after: false });
+      expect((await watch.next()).value).toMatchObject({
+        silence: { seconds: 180 },
+        voice: { inject: false, autoThink: true },
+      });
+
+      const change = { ...input, changeId: changeId! };
+      const foreignChange = { workspaceId: second.id, changeId: change.changeId };
+
+      await expect(rpc.assistant.settingsChangeStatus(foreignChange)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      await expect(rpc.assistant.undoSettingsChange(foreignChange)).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+      });
+      await expect(rpc.assistant.settings(foreignChange)).resolves.toEqual(
+        defaultAssistantSettings,
+      );
+      await expect(rpc.assistant.settingsChangeStatus(change)).resolves.toEqual({ undone: false });
+
+      await rpc.assistant.saveSettings({
+        ...input,
+        settings: { silence: { seconds: 300, enabled: false }, voice: { autoThink: false } },
+      });
+      expect((await watch.next()).value).toMatchObject({
+        silence: { seconds: 300, enabled: false },
+      });
+      await expect(rpc.assistant.undoSettingsChange(change)).resolves.toEqual({
+        undone: true,
+        overwritten: ['silence.seconds'],
+      });
+      expect((await watch.next()).value).toMatchObject({
+        silence: { seconds: 120, enabled: false },
+        voice: { inject: true, autoThink: false },
+      });
+      await expect(rpc.assistant.settingsChangeStatus(change)).resolves.toEqual({ undone: true });
+
+      await rpc.assistant.saveSettings({ ...input, settings: { silence: { seconds: 600 } } });
+      await rpc.assistant.undoSettingsChange(change);
+      await expect(rpc.assistant.settings(input)).resolves.toMatchObject({
+        silence: { seconds: 600 },
+      });
+    } finally {
+      await watch.return?.();
+      close();
+    }
+  });
+
   it('提示音设置默认仅直播提醒，保存后重开应用仍生效', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'herald-notifications-'));
 
@@ -139,6 +335,8 @@ describe('工作区', () => {
       const { router, dispose } = createRouter(
         registry,
         browser as unknown as Parameters<typeof createRouter>[1],
+        {} as Parameters<typeof createRouter>[2],
+        createVoiceModels(directory),
         { startup: vi.fn(), check: vi.fn(), skip: registry.settings.skipVersion },
       );
 

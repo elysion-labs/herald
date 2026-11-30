@@ -1,3 +1,4 @@
+import type { ConversationTrace } from '@herald/agent';
 import {
   BookmarkPlus,
   Brain,
@@ -6,6 +7,7 @@ import {
   MessagesSquare,
   PenLine,
   Search,
+  SlidersHorizontal,
   UserRound,
   Wrench,
 } from 'lucide-react';
@@ -24,9 +26,7 @@ import {
   TraceTitle,
 } from '@/components/ui/trace';
 
-export type ChatTrace =
-  | { kind: 'thinking'; text: string }
-  | { kind: 'tool'; name: string; input: string; failed?: boolean };
+export type ChatTrace = ConversationTrace;
 
 type ToolInput = Record<string, unknown>;
 
@@ -96,6 +96,14 @@ const tools: Record<string, ToolInfo> = {
     label: '设置会话标题',
     icon: PenLine,
     detail: input => text(input.title),
+  },
+  get_assistant_settings: {
+    label: '读取直播助手设置',
+    icon: SlidersHorizontal,
+  },
+  update_assistant_settings: {
+    label: '更新直播助手设置',
+    icon: SlidersHorizontal,
   },
 };
 

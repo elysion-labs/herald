@@ -28,6 +28,7 @@
     "mammoth": "catalog:",
     "read-excel-file": "catalog:",
     "semver": "catalog:",
+    "sherpa-onnx-node": "catalog:",
     "turndown": "catalog:",
     "turndown-plugin-gfm": "catalog:",
     "zod": "^4"

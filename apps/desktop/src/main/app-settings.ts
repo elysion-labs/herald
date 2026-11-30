@@ -12,6 +12,8 @@ import {
   notificationSettings,
 } from '../shared/notification-settings.ts';
 import type { NotificationSettings } from '../shared/notification-settings.ts';
+import { defaultVoiceSettings, voiceSettings } from '../shared/voice-settings.ts';
+import type { VoiceSettings } from '../shared/voice-settings.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 
@@ -50,7 +52,17 @@ export function openAppSettings(db: Database, directory: string) {
     skippedVersions: [],
   });
 
+  const voice = entry(
+    'voice',
+    voiceSettings.extend({
+      silenceMs: voiceSettings.shape.silenceMs.default(defaultVoiceSettings.silenceMs),
+    }),
+    defaultVoiceSettings,
+  );
+
   return {
+    voice: () => voice.read(),
+    saveVoice: (input: Partial<VoiceSettings>) => voice.save(input),
     notifications: () => notifications.read(),
     saveNotifications: (input: Partial<NotificationSettings>) => notifications.save(input),
     agent: () => agent.read(),

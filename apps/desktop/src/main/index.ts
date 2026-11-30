@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { RPCHandler } from '@orpc/server/message-port';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme } from 'electron';
@@ -7,8 +8,10 @@ import { rpcPortMessage } from '../shared/platforms.ts';
 import { desktopVersion } from '../shared/version.ts';
 import { createWorkspaceBrowsers } from './browser.ts';
 import { attachLoginPortals } from './login.ts';
+import { allowMicrophone } from './microphone-permission.ts';
 import { createRouter } from './router.ts';
 import { createUpdateChecker } from './update-checker.ts';
+import { createVoiceModels } from './voice-models.ts';
 import { openWorkspaces } from './workspaces.ts';
 
 const appId = 'com.elysionjs.herald';
@@ -31,6 +34,7 @@ async function start() {
   const directory = app.getPath('userData');
   const workspaces = openWorkspaces(directory);
   const updates = createUpdateChecker(desktopVersion, workspaces.settings);
+  const voiceModels = createVoiceModels(directory);
   app.once('before-quit', () => workspaces.dispose());
 
   function createWindow() {
@@ -66,7 +70,7 @@ async function start() {
     nativeTheme.on('updated', updateColors);
     attachLoginPortals(contents, workspaces.list);
     const browsers = createWorkspaceBrowsers(window);
-    const { router, dispose } = createRouter(workspaces, browsers, updates);
+    const { router, dispose } = createRouter(workspaces, browsers, window, voiceModels, updates);
     const handler = new RPCHandler(router);
     const ports = new Set<Electron.MessagePortMain>();
 
@@ -101,11 +105,13 @@ async function start() {
     contents.on('will-navigate', event => event.preventDefault());
 
     const devUrl = process.env.ELECTRON_RENDERER_URL;
+    const rendererFile = join(import.meta.dirname, '../renderer/index.html');
+    allowMicrophone(contents, devUrl ?? pathToFileURL(rendererFile).href);
 
     if (devUrl) {
       void window.loadURL(devUrl);
     } else {
-      void window.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+      void window.loadFile(rendererFile);
     }
   }
 

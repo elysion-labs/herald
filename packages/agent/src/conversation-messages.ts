@@ -1,13 +1,68 @@
-import { reminderTrigger } from '@herald/live-assistant/settings';
-import type { ReminderTrigger } from '@herald/live-assistant/settings';
+import { assistantSettingsChangeResult, reminderTrigger } from '@herald/live-assistant/settings';
+import type {
+  AssistantSettingsChangeResult,
+  ReminderTrigger,
+} from '@herald/live-assistant/settings';
 
+import { updateAssistantSettingsToolName } from './assistant-settings-tools.ts';
 import type { createLiveAgent, createSessionStore } from './index.ts';
 
 export const reminderType = 'herald-reminder';
 
+export const manualCompactionType = 'herald-manual-compaction';
+
 type SessionEntry = NonNullable<
   ReturnType<NonNullable<ReturnType<ReturnType<typeof createSessionStore>['open']>>['getEntry']>
 >;
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function readManualCompaction(entry: SessionEntry) {
+  if (entry.type !== 'custom' || entry.customType !== manualCompactionType) {
+    return undefined;
+  }
+
+  const data: unknown = entry.data;
+
+  if (
+    data &&
+    typeof data === 'object' &&
+    'tokensBefore' in data &&
+    'tokensAfter' in data &&
+    isTokenCount(data.tokensBefore) &&
+    isTokenCount(data.tokensAfter)
+  ) {
+    return { tokensBefore: data.tokensBefore, tokensAfter: data.tokensAfter };
+  }
+}
+
+export function readConversationUsage(entries: readonly SessionEntry[]) {
+  const totals = { input: 0, output: 0, cost: 0 };
+  let contextTokens: number | null = 0;
+
+  for (const entry of entries) {
+    if (entry.type === 'compaction') {
+      contextTokens = null;
+    } else if (entry.type === 'message' && entry.message.role === 'assistant') {
+      const { usage, stopReason } = entry.message;
+      const input = usage.input + usage.cacheRead + usage.cacheWrite;
+
+      totals.input += input;
+      totals.output += usage.output;
+      totals.cost += usage.cost.total;
+
+      if (stopReason !== 'aborted' && stopReason !== 'error' && input + usage.output > 0) {
+        contextTokens = input + usage.output;
+      }
+    } else {
+      contextTokens = readManualCompaction(entry)?.tokensAfter ?? contextTokens;
+    }
+  }
+
+  return { ...totals, contextTokens };
+}
 
 /** 识别提醒消息：直接追加时是 custom_message，作为一轮输入时是 role 为 custom 的 message。 */
 function reminderEntry(entry: SessionEntry) {
@@ -28,21 +83,40 @@ function reminderEntry(entry: SessionEntry) {
 
 interface HistoryTurn {
   id: string;
-  role: 'user' | 'assistant' | 'reminder';
+  role: 'user' | 'assistant' | 'reminder' | 'system';
   text: string;
   traces: ConversationTrace[];
   images?: string[];
   trigger?: ReminderTrigger;
 }
 
-type ConversationTrace =
+export type ConversationTrace =
   | { kind: 'thinking'; text: string }
-  | { kind: 'tool'; name: string; input: string; failed?: boolean };
+  | {
+      kind: 'tool';
+      name: string;
+      input: string;
+      failed?: boolean;
+      settingsChange?: AssistantSettingsChangeResult;
+    };
+
+interface TraceResult {
+  failed: boolean;
+  settingsChange?: AssistantSettingsChangeResult;
+}
+
+function toolTraceResult(name: string, failed: boolean, details: unknown): TraceResult {
+  if (name !== updateAssistantSettingsToolName || failed) {
+    return { failed };
+  }
+
+  return { failed, settingsChange: assistantSettingsChangeResult.safeParse(details).data };
+}
 
 export type AgentSession = Awaited<ReturnType<typeof createLiveAgent>>['session'];
 type AssistantMessage = Extract<AgentSession['messages'][number], { role: 'assistant' }>;
 
-function assistantContent(message: AssistantMessage, results: Map<string, boolean>) {
+function assistantContent(message: AssistantMessage, results: Map<string, TraceResult>) {
   const text = message.content
     .flatMap(part => (part.type === 'text' ? [part.text] : []))
     .join('\n');
@@ -58,7 +132,7 @@ function assistantContent(message: AssistantMessage, results: Map<string, boolea
           kind: 'tool',
           name: part.name,
           input: JSON.stringify(part.arguments, null, 2),
-          failed: results.get(part.id),
+          ...results.get(part.id),
         },
       ];
     }
@@ -77,7 +151,7 @@ export function subscribeToReplies(
   onAgentEnd: () => void,
 ) {
   const pending: AssistantMessage[] = [];
-  const results = new Map<string, boolean>();
+  const results = new Map<string, TraceResult>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function flush() {
@@ -95,7 +169,12 @@ export function subscribeToReplies(
     }
 
     if (event.type === 'tool_execution_end') {
-      results.set(event.toolCallId, event.isError);
+      const result: unknown = event.result;
+
+      const details =
+        result && typeof result === 'object' && 'details' in result ? result.details : undefined;
+
+      results.set(event.toolCallId, toolTraceResult(event.toolName, event.isError, details));
     } else if (
       event.type === 'message_start' ||
       event.type === 'message_update' ||
@@ -130,7 +209,9 @@ export function readConversationHistory(entries: readonly SessionEntry[]) {
   const toolResults = new Map(
     entries.flatMap(entry => {
       if (entry.type === 'message' && entry.message.role === 'toolResult') {
-        return [[entry.message.toolCallId, entry.message.isError] as const];
+        const { toolCallId, toolName, isError, details } = entry.message;
+
+        return [[toolCallId, toolTraceResult(toolName, isError, details)] as const];
       }
 
       return [];
@@ -138,6 +219,19 @@ export function readConversationHistory(entries: readonly SessionEntry[]) {
   );
 
   return entries.flatMap((entry): HistoryTurn[] => {
+    const compaction = readManualCompaction(entry);
+
+    if (compaction) {
+      return [
+        {
+          id: entry.id,
+          role: 'system',
+          text: `已压缩会话（${compaction.tokensBefore} → ${compaction.tokensAfter} tokens）`,
+          traces: [],
+        },
+      ];
+    }
+
     const reminder = reminderEntry(entry);
 
     if (reminder) {

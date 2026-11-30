@@ -1,10 +1,17 @@
 import type { LiveCapability, LivePlatformInfo } from '@herald/live';
 import { giftPaces } from '@herald/live-assistant/settings';
-import type { AssistantSettings } from '@herald/live-assistant/settings';
+import type { AssistantSettings, AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
@@ -17,9 +24,12 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
+import { giftPaceLabels } from './assistant-setting-changes.tsx';
+import { AssistantSettingsFiles } from './assistant-settings-files.tsx';
 import { useRooms } from './live-status.tsx';
 import { rpc } from './rpc.ts';
-import { useWorkspace, workspaceKey } from './workspace-context.ts';
+import { keepSubscribed } from './subscription.ts';
+import { assistantSettingsKey, useWorkspace } from './workspace-context.ts';
 
 const capabilitiesQuery = {
   queryKey: ['live-capabilities'],
@@ -59,14 +69,40 @@ function capabilityAvailability(
 function useAssistantSettings() {
   const client = useQueryClient();
   const { id: workspaceId } = useWorkspace();
-  const queryKey = [...workspaceKey(workspaceId), 'assistant-settings'];
-  const query = useQuery({ queryKey, queryFn: () => rpc.assistant.settings({ workspaceId }) });
+  const queryKey = assistantSettingsKey(workspaceId);
+
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => rpc.assistant.settings({ workspaceId }, { signal }),
+  });
 
   const save = useMutation({
-    mutationFn: (input: Partial<AssistantSettings>) =>
+    scope: { id: `assistant-settings:${workspaceId}` },
+    mutationFn: (input: AssistantSettingsUpdate) =>
       rpc.assistant.saveSettings({ workspaceId, settings: input }),
-    onSuccess: saved => client.setQueryData(queryKey, saved),
+    onSuccess: () => client.invalidateQueries({ queryKey }),
   });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void keepSubscribed({
+      signal,
+      async run(connected) {
+        const stream = await rpc.assistant.watchSettings({ workspaceId }, { signal });
+        connected();
+
+        for await (const _ of stream) {
+          await client.invalidateQueries({ queryKey: assistantSettingsKey(workspaceId) });
+        }
+      },
+      onConnected() {},
+      onDisconnected: error => console.warn('直播助手设置订阅断开', error),
+    });
+
+    return () => controller.abort();
+  }, [client, workspaceId]);
 
   return { query, save };
 }
@@ -162,7 +198,7 @@ function RuleRow({
 
 type Settings = AssistantSettings;
 type GiftPace = Settings['gifts']['pace'];
-type Save = (input: Partial<Settings>) => void;
+type Save = (input: AssistantSettingsUpdate) => void;
 
 /** 规则下面的子项：标题在左、开关或数字在右，略微缩进表示从属关系。 */
 function SubField({
@@ -193,8 +229,6 @@ interface InteractionSettingsProps {
   platforms: readonly LivePlatformInfo[];
 }
 
-const giftPaceLabels: Record<GiftPace, string> = { fast: '及时', balanced: '均衡', calm: '省心' };
-
 /** 说明里写清每档的等待时间和持续刷礼物时的提醒上限，方便主播取舍。 */
 const giftPaceHints: Record<GiftPace, string> = {
   fast: '等 3 秒合并，持续刷礼物时每分钟最多约 20 次提醒',
@@ -221,7 +255,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
         description="短时间内的达标礼物合并答谢，醒目留言、上舰和大额礼物优先处理，不受常规提醒间隔限制"
         availability={thanks}
         checked={gifts.enabled}
-        onCheckedChange={enabled => save({ gifts: { ...gifts, enabled } })}
+        onCheckedChange={enabled => save({ gifts: { enabled } })}
       />
       <SubField id="rule-gifts-min" label="礼物最低金额（元）" notice={gift.notice}>
         <NumberSetting
@@ -233,7 +267,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
           max={100_000}
           step={0.1}
           disabled={!gifts.enabled || gift.disabled}
-          onCommit={minValue => save({ gifts: { ...gifts, minValue } })}
+          onCommit={minValue => save({ gifts: { minValue } })}
         />
       </SubField>
       <SubField id="rule-gifts-pace" label="答谢节奏" notice={giftPaceHints[gifts.pace]}>
@@ -244,7 +278,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
             const pace = giftPaces.find(item => item === value);
 
             if (pace) {
-              save({ gifts: { ...gifts, pace } });
+              save({ gifts: { pace } });
             }
           }}
         >
@@ -272,7 +306,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
           checked={gifts.superChat && !superChat.disabled}
           disabled={!gifts.enabled || superChat.disabled}
           aria-describedby={superChat.notice ? 'rule-gifts-sc-capability' : undefined}
-          onCheckedChange={superChat => save({ gifts: { ...gifts, superChat } })}
+          onCheckedChange={superChat => save({ gifts: { superChat } })}
         />
       </SubField>
       <SubField id="rule-gifts-guard" label="上舰 / 开通大航海" notice={guard.notice}>
@@ -281,7 +315,7 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
           checked={gifts.guard && !guard.disabled}
           disabled={!gifts.enabled || guard.disabled}
           aria-describedby={guard.notice ? 'rule-gifts-guard-capability' : undefined}
-          onCheckedChange={guard => save({ gifts: { ...gifts, guard } })}
+          onCheckedChange={guard => save({ gifts: { guard } })}
         />
       </SubField>
     </>
@@ -303,14 +337,14 @@ function EntrySettings({ settings: { entry }, save, platforms }: InteractionSett
         description={`满足任一条件的观众进场时，结合记忆、弹幕和可用的主页资料判断是否值得互动。同一观众每场一次。${viewerProfile.notice ?? ''}`}
         availability={entryEvent}
         checked={entry.enabled}
-        onCheckedChange={enabled => save({ entry: { ...entry, enabled } })}
+        onCheckedChange={enabled => save({ entry: { enabled } })}
       />
       <SubField id="rule-entry-memory" label="有记忆的观众">
         <Switch
           id="rule-entry-memory"
           checked={entry.withMemory && !entryEvent.disabled}
           disabled={!entry.enabled || entryEvent.disabled}
-          onCheckedChange={withMemory => save({ entry: { ...entry, withMemory } })}
+          onCheckedChange={withMemory => save({ entry: { withMemory } })}
         />
       </SubField>
       <SubField id="rule-entry-guard" label="大航海成员" notice={entryGuard.notice}>
@@ -319,7 +353,7 @@ function EntrySettings({ settings: { entry }, save, platforms }: InteractionSett
           checked={entry.guard && !entryGuard.disabled}
           disabled={!entry.enabled || entryGuard.disabled}
           aria-describedby={entryGuard.notice ? 'rule-entry-guard-capability' : undefined}
-          onCheckedChange={guard => save({ entry: { ...entry, guard } })}
+          onCheckedChange={guard => save({ entry: { guard } })}
         />
       </SubField>
       <SubField
@@ -335,7 +369,7 @@ function EntrySettings({ settings: { entry }, save, platforms }: InteractionSett
           min={0}
           max={40}
           disabled={!entry.enabled || badge.disabled}
-          onCommit={minBadgeLevel => save({ entry: { ...entry, minBadgeLevel } })}
+          onCommit={minBadgeLevel => save({ entry: { minBadgeLevel } })}
         />
       </SubField>
       <SubField id="rule-entry-pay" label="荣耀 / 财富等级不低于（0 关闭）" notice={pay.notice}>
@@ -347,7 +381,7 @@ function EntrySettings({ settings: { entry }, save, platforms }: InteractionSett
           min={0}
           max={80}
           disabled={!entry.enabled || pay.disabled}
-          onCommit={minPayLevel => save({ entry: { ...entry, minPayLevel } })}
+          onCommit={minPayLevel => save({ entry: { minPayLevel } })}
         />
       </SubField>
     </>
@@ -364,7 +398,7 @@ function HeatSettings({
   availability: Availability;
 }) {
   const { heat } = settings;
-  const update = (input: Partial<Settings['heat']>) => save({ heat: { ...heat, ...input } });
+  const update = (heat: NonNullable<AssistantSettingsUpdate['heat']>) => save({ heat });
   const disabled = !heat.enabled || availability.disabled;
 
   return (
@@ -464,6 +498,7 @@ export function AssistantSettingsPanel() {
       save={save.mutate}
       platforms={platforms}
       error={save.error}
+      saving={save.isPending}
     />
   );
 }
@@ -473,8 +508,9 @@ function AssistantSettingsCard({
   save,
   platforms,
   error,
-}: InteractionSettingsProps & { error: Error | null }) {
-  const { name } = useWorkspace();
+  saving,
+}: InteractionSettingsProps & { error: Error | null; saving: boolean }) {
+  const { id, name } = useWorkspace();
   const { silence, memoryViewers, keywords, periodic, liveStart, liveEnd, welcome } = settings;
   const danmaku = capabilityAvailability(platforms, '弹幕', 'danmaku');
   const welcomeEvent = capabilityAvailability(platforms, '新观众欢迎', 'danmaku', 'welcome');
@@ -485,8 +521,25 @@ function AssistantSettingsCard({
       <CardHeader>
         <CardTitle>直播助手</CardTitle>
         <CardDescription>当前工作区 · {name}</CardDescription>
+        <CardAction>
+          <AssistantSettingsFiles key={id} saving={saving} />
+        </CardAction>
       </CardHeader>
       <CardContent className="grid gap-5">
+        <RuleRow
+          id="rule-voice-inject"
+          label="注入语音转写"
+          description="把新识别的句子作为「主播语音」加到本工作区的助手上下文"
+          checked={settings.voice.inject}
+          onCheckedChange={inject => save({ voice: { inject } })}
+        />
+        <RuleRow
+          id="rule-voice-think"
+          label="句尾自动思考"
+          description="说话结束后启动一轮思考。关闭转写注入时，助手会根据已有上下文和新弹幕思考"
+          checked={settings.voice.autoThink}
+          onCheckedChange={autoThink => save({ voice: { autoThink } })}
+        />
         {!platforms.length && (
           <p className="text-muted-foreground text-sm">绑定直播间后可以配置对应的提醒。</p>
         )}
@@ -523,7 +576,7 @@ function AssistantSettingsCard({
           description="直播中连续一段时间没有新弹幕时，给出接话或暖场的建议；未开播时不提醒（秒）"
           availability={danmaku}
           checked={silence.enabled}
-          onCheckedChange={enabled => save({ silence: { ...silence, enabled } })}
+          onCheckedChange={enabled => save({ silence: { enabled } })}
         >
           <NumberSetting
             key={silence.seconds}
@@ -532,7 +585,7 @@ function AssistantSettingsCard({
             min={30}
             max={1800}
             disabled={!silence.enabled || danmaku.disabled}
-            onCommit={seconds => save({ silence: { ...silence, seconds } })}
+            onCommit={seconds => save({ silence: { seconds } })}
           />
         </RuleRow>
         <RuleRow
@@ -541,7 +594,7 @@ function AssistantSettingsCard({
           description="有记忆的观众发弹幕时，提醒主播并给出回应建议（同一观众的提醒间隔，分钟）"
           availability={danmaku}
           checked={memoryViewers.enabled}
-          onCheckedChange={enabled => save({ memoryViewers: { ...memoryViewers, enabled } })}
+          onCheckedChange={enabled => save({ memoryViewers: { enabled } })}
         >
           <NumberSetting
             key={memoryViewers.cooldownMinutes}
@@ -550,9 +603,7 @@ function AssistantSettingsCard({
             min={1}
             max={240}
             disabled={!memoryViewers.enabled || danmaku.disabled}
-            onCommit={cooldownMinutes =>
-              save({ memoryViewers: { ...memoryViewers, cooldownMinutes } })
-            }
+            onCommit={cooldownMinutes => save({ memoryViewers: { cooldownMinutes } })}
           />
         </RuleRow>
         <RuleRow
@@ -561,15 +612,19 @@ function AssistantSettingsCard({
           description="弹幕包含下列词语时提醒，用逗号分隔"
           availability={danmaku}
           checked={keywords.enabled}
-          onCheckedChange={enabled => save({ keywords: { ...keywords, enabled } })}
+          onCheckedChange={enabled => save({ keywords: { enabled } })}
         />
         <Input
-          key={keywords.words.join(',')}
+          key={JSON.stringify(keywords.words)}
           aria-label="关注词"
           placeholder="例如：抽奖，上舰，下播"
           disabled={!keywords.enabled || danmaku.disabled}
           defaultValue={keywords.words.join('，')}
           onBlur={event => {
+            if (event.target.value === keywords.words.join('，')) {
+              return;
+            }
+
             const words = [
               ...new Set(
                 event.target.value
@@ -579,7 +634,9 @@ function AssistantSettingsCard({
               ),
             ].slice(0, 50);
 
-            save({ keywords: { ...keywords, words } });
+            if (JSON.stringify(words) !== JSON.stringify(keywords.words)) {
+              save({ keywords: { words } });
+            }
           }}
         />
         <RuleRow
@@ -588,7 +645,7 @@ function AssistantSettingsCard({
           description="每隔一段时间总结弹幕关注点并给出建议（分钟）"
           availability={danmaku}
           checked={periodic.enabled}
-          onCheckedChange={enabled => save({ periodic: { ...periodic, enabled } })}
+          onCheckedChange={enabled => save({ periodic: { enabled } })}
         >
           <NumberSetting
             key={periodic.minutes}
@@ -597,7 +654,7 @@ function AssistantSettingsCard({
             min={1}
             max={60}
             disabled={!periodic.enabled || danmaku.disabled}
-            onCommit={minutes => save({ periodic: { ...periodic, minutes } })}
+            onCommit={minutes => save({ periodic: { minutes } })}
           />
         </RuleRow>
         <Field orientation="horizontal">
@@ -612,7 +669,7 @@ function AssistantSettingsCard({
             min={1}
             max={500}
             disabled={!periodic.enabled || danmaku.disabled}
-            onCommit={minMessages => save({ periodic: { ...periodic, minMessages } })}
+            onCommit={minMessages => save({ periodic: { minMessages } })}
           />
         </Field>
         <Field orientation="horizontal">

@@ -30,6 +30,8 @@ export interface AssistantMessage {
 export interface AssistantHost<Turns> {
   /** 当前正在直播的助手会话 id。 */
   activeConversation: () => string | undefined;
+  /** 收音也可以在开播前进行。 */
+  voiceConversation?: () => string | undefined;
   platforms: () => readonly LivePlatform[];
   isRunning: (conversationId: string) => boolean;
   /** 让 agent 处理一次提醒；delivered=false 表示模型判断无需提醒。 */
@@ -114,6 +116,8 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
   let activeId: string | undefined;
   let state: WorkspaceState;
   let typingAt: { id: string; time: number } | undefined;
+  let speakingId: string | undefined;
+  let queuedVoice: string | undefined;
 
   function syncSession() {
     const id = host.activeConversation();
@@ -139,8 +143,34 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     return id;
   }
 
-  const typing = (conversationId: string) =>
+  const keyboardTyping = (conversationId: string) =>
     typingAt?.id === conversationId && Date.now() - typingAt.time < typingHold;
+
+  const typing = (conversationId: string) =>
+    speakingId === conversationId || keyboardTyping(conversationId);
+
+  function flushVoice() {
+    if (!queuedVoice) {
+      return false;
+    }
+
+    const id = queuedVoice;
+
+    if (id !== host.voiceConversation?.() || !host.settings().voice.autoThink) {
+      queuedVoice = undefined;
+
+      return false;
+    }
+
+    if (host.isRunning(id) || typing(id)) {
+      return false;
+    }
+
+    queuedVoice = undefined;
+    void deliver(id, { kind: 'voice' });
+
+    return true;
+  }
 
   const isCooling = (now: number, cooldownSeconds: number) =>
     now - state.lastTriggerAt < cooldownSeconds * 1000;
@@ -534,7 +564,25 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     }
   }
 
+  function pendingRuleEnabled(trigger: ReminderTrigger, config: Config) {
+    if (trigger.kind === 'keyword') {
+      return config.keywords.enabled && config.keywords.words.includes(trigger.keyword);
+    }
+
+    if (trigger.kind === 'voice') {
+      return config.voice.autoThink;
+    }
+
+    const rule = trigger.kind === 'viewer' ? 'memoryViewers' : trigger.kind;
+
+    return config[rule === 'gift' ? 'gifts' : rule].enabled;
+  }
+
   function tick() {
+    if (flushVoice()) {
+      return;
+    }
+
     const conversationId = syncSession();
     const now = Date.now();
 
@@ -542,13 +590,17 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
       return;
     }
 
+    const config = host.settings();
+
+    if (state.pending && !pendingRuleEnabled(state.pending, config)) {
+      state.pending = undefined;
+    }
+
     if (state.pending && !host.isRunning(conversationId) && !typing(conversationId)) {
       if (fire(state.pending)) {
         return;
       }
     }
-
-    const config = host.settings();
 
     if (supports(host.platforms(), 'danmaku')) {
       checkSilence(config, now);
@@ -591,6 +643,14 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     /** 主播正在助手会话里输入。 */
     typing(conversationId: string) {
       typingAt = { id: conversationId, time: Date.now() };
+    },
+    voice(conversationId: string, { speaking, ended }: { speaking: boolean; ended: boolean }) {
+      speakingId = speaking ? conversationId : undefined;
+
+      if (ended && host.settings().voice.autoThink) {
+        queuedVoice = conversationId;
+        flushVoice();
+      }
     },
     async *watch(signal?: AbortSignal) {
       const combined = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
