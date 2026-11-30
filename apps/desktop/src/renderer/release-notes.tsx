@@ -8,8 +8,6 @@ import { rpc } from './rpc.ts';
 export const releaseDialogClassName =
   'max-h-[calc(100dvh-4rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 sm:max-w-2xl';
 
-const releaseCodeOptions = { fontSize: 13, lineHeight: 21, padding: 10, disableLineNumbers: true };
-
 export function ReleaseNotes({
   content,
   baseUrl,
@@ -53,7 +51,6 @@ export function ReleaseNotes({
         final
         fade={false}
         renderCodeBlocksAsPre
-        codeBlockOptions={releaseCodeOptions}
         showTooltips={false}
         isDark={document.documentElement.classList.contains('dark')}
       />

@@ -1320,7 +1320,8 @@ a:focus-visible {
   height: auto;
   border-radius: 0.5rem;
 }
-.release-notes .markstream-react :is(.table-node-wrapper, pre) {
+.release-notes .markstream-react .table-node-wrapper,
+.release-notes-scroll .release-notes .markstream-react pre[data-markstream-pre] {
   margin-block: 0.85rem;
   max-width: 100%;
   overflow: auto;
@@ -1328,9 +1329,13 @@ a:focus-visible {
   border: 1px solid var(--notes-border);
   border-radius: 0.5rem;
 }
-.release-notes .markstream-react pre {
+.release-notes-scroll .release-notes .markstream-react pre[data-markstream-pre] {
   background: var(--notes-surface);
   padding-inline: 0.85rem;
+  /* markstream 的静态代码块直接写入字号、行高和纵向内边距。 */
+  padding-block: 0.55rem !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.6 !important;
 }
 .release-notes .table-node-wrapper {
   scrollbar-gutter: auto;
