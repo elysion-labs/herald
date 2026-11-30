@@ -1441,6 +1441,8 @@ svg.lucide-chevron-down {
   max-height: min(420px, calc(100% - 120px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
+  /* 浮层默认带描边，这里只保留阴影。 */
+  border-color: transparent;
   transform-origin: top right;
 }
 .todo-item {
@@ -1458,9 +1460,6 @@ svg.lucide-chevron-down {
 .todo-item:hover,
 .todo-item:focus-visible {
   background: var(--secondary);
-}
-.todo-item:disabled {
-  cursor: default;
 }
 .todo-check {
   display: grid;
@@ -1481,21 +1480,14 @@ svg.lucide-chevron-down {
   line-height: 18px;
   overflow-wrap: anywhere;
 }
-.todo-item[data-done] .todo-fact {
-  color: var(--muted-foreground);
-  text-decoration: line-through;
+.todo-check-hover,
+.todo-item:hover .todo-check-idle,
+.todo-item:focus-visible .todo-check-idle {
+  display: none;
 }
-.todo-undo {
-  width: 13px;
-  height: 13px;
-  margin-top: 3px;
-  color: var(--muted-foreground);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.todo-item:hover .todo-undo,
-.todo-item:focus-visible .todo-undo {
-  opacity: 1;
+.todo-item:hover .todo-check-hover,
+.todo-item:focus-visible .todo-check-hover {
+  display: block;
 }
 .todo-count {
   position: absolute;
