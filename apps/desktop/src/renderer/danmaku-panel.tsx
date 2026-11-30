@@ -165,7 +165,7 @@ function danmakuContent(entry: LiveEntry) {
   }
 
   const author = entry.viewer.name ?? entry.viewer.id ?? '观众';
-  const amount = entry.value === null ? null : `¥${entry.value}`;
+  const amount = entry.value === null ? null : `¥${formatYuan(entry.value)}`;
 
   if (entry.kind === 'gift') {
     return { author, text: `赠送 ${entry.giftName} ×${entry.count}`, amount };
@@ -224,4 +224,11 @@ function DanmakuEmpty({
       </Link>
     </span>
   );
+}
+
+const yuan = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
+
+/** 金额最多保留两位小数，避免浮点误差直接显示出来。 */
+function formatYuan(value: number) {
+  return yuan.format(value);
 }
