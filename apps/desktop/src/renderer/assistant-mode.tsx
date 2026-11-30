@@ -150,7 +150,7 @@ function StartLiveRooms({ rooms }: { rooms: Room[] }) {
       <p className="text-muted-foreground flex items-center gap-2 text-[13px]">
         还没有绑定直播间
         <span aria-hidden="true">·</span>
-        <Link to="/settings" search={{ section: 'rooms' }} className={bindingLink}>
+        <Link to="/settings" search={{ section: 'platforms' }} className={bindingLink}>
           去绑定
         </Link>
       </p>
@@ -183,7 +183,7 @@ function StartLiveRooms({ rooms }: { rooms: Room[] }) {
               ) : (
                 <Link
                   to="/settings"
-                  search={{ section: 'rooms' }}
+                  search={{ section: 'platforms' }}
                   className={`inline-flex items-center gap-1.5 ${bindingLink}`}
                   aria-label={`绑定${platformLabels[platform]}直播间`}
                 >

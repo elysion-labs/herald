@@ -7,7 +7,6 @@ import { nativeImage, screen, session, WebContentsView } from 'electron';
 import type { BrowserWindow, Rectangle, WebContents } from 'electron';
 
 import { browserViewport } from '../shared/browser-preview.ts';
-import { webPartition } from '../shared/platforms.ts';
 import { showBrowserPointer } from './browser-pointer.ts';
 
 function webUrl(input: string) {
@@ -81,7 +80,7 @@ async function captureScreenshot(contents: WebContents) {
 }
 
 export function createWorkspaceBrowser(window: BrowserWindow) {
-  const browserSession = session.fromPartition(webPartition);
+  const browserSession = session.fromPartition('herald-browser');
   browserSession.setPermissionCheckHandler(() => false);
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   const rejectDownload = (event: Electron.Event) => event.preventDefault();

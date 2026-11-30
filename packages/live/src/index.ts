@@ -144,7 +144,7 @@ export interface LivePlatformAdapter extends LivePlatformInfo {
   fetchRoomProfile: (roomId: string, options?: RoomProfileOptions) => Promise<RoomProfile>;
   fetchViewerProfile?: (
     viewerId: string,
-    options?: { signal?: AbortSignal },
+    options?: RoomProfileOptions,
   ) => Promise<ViewerProfile | null>;
 }
 

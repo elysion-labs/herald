@@ -8,17 +8,36 @@ import { freshDanmaku } from '@herald/danmaku';
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
 import { createRouterClient, ORPCError } from '@orpc/server';
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
+import { accountPartition } from '../shared/platforms.ts';
+import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
 import { openWorkspaces } from './workspaces.ts';
+
+const { fromPartition } = vi.hoisted(() => ({
+  fromPartition: vi.fn<(partition: string) => ReturnType<typeof accountSession>>(),
+}));
 
 vi.mock('electron', () => ({
   app: { getAppPath: () => fileURLToPath(new URL('../../', import.meta.url)) },
   safeStorage: {},
-  session: {},
+  session: { fromPartition },
   shell: {},
+  webContents: { getAllWebContents: () => [] },
 }));
+
+function accountSession(id?: string) {
+  const get = vi.fn(async () => (id ? [{ name: 'SESSDATA', value: id }] : []));
+
+  return {
+    cookies: { get, flushStore: vi.fn(async () => {}) },
+    clearData: vi.fn(async () => {
+      get.mockResolvedValue([]);
+    }),
+    fetch: vi.fn(async () => Response.json({ code: 0, data: { isLogin: true, uname: id } })),
+  };
+}
 
 function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
@@ -42,15 +61,17 @@ function setup() {
   };
 }
 
+beforeEach(() => fromPartition.mockReset().mockImplementation(() => accountSession()));
 afterEach(() => vi.restoreAllMocks());
 
 describe('工作区', () => {
-  it('启动时恢复未提交的删除并清理已删除的目录', () => {
+  it('启动时恢复未提交的删除并清理已删除的目录及登录数据', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
     const registry = openWorkspaces(directory);
     const [workspace] = registry.list();
     const path = join(directory, 'workspaces', workspace.id);
-    const orphan = join(directory, 'workspaces', `${randomUUID()}.removed`);
+    const orphanId = randomUUID();
+    const orphan = join(directory, 'workspaces', `${orphanId}.removed`);
     registry.dispose();
 
     try {
@@ -61,12 +82,66 @@ describe('工作区', () => {
       try {
         expect(reopened.list()).toEqual([workspace]);
         expect(existsSync(path)).toBe(true);
-        expect(existsSync(orphan)).toBe(false);
+        await vi.waitFor(() => expect(existsSync(orphan)).toBe(false));
+        expect(fromPartition.mock.calls.flat()).toEqual([
+          accountPartition(orphanId, 'bilibili'),
+          accountPartition(orphanId, 'douyin'),
+        ]);
       } finally {
         reopened.dispose();
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('按工作区和平台读取账号，退出或删除时只清理对应分区', async () => {
+    const { rpc, close } = setup();
+
+    try {
+      const [a] = await rpc.workspaces.list();
+      const b = await rpc.workspaces.create({ name: '工作区 B' });
+      const aBilibili = accountSession('账号 A');
+      const aDouyin = accountSession('抖音 A');
+      const bBilibili = accountSession('账号 B');
+
+      const sessions = new Map([
+        [accountPartition(a.id, 'bilibili'), aBilibili],
+        [accountPartition(a.id, 'douyin'), aDouyin],
+        [accountPartition(b.id, 'bilibili'), bBilibili],
+      ]);
+
+      fromPartition.mockImplementation(partition => sessions.get(partition) ?? accountSession());
+      const inputA = { workspaceId: a.id, platform: 'bilibili' } as const;
+      const inputB = { ...inputA, workspaceId: b.id };
+
+      await expect(rpc.platforms.account(inputA)).resolves.toMatchObject({
+        status: 'signed-in',
+        name: '账号 A',
+      });
+      await expect(rpc.platforms.account(inputB)).resolves.toMatchObject({
+        status: 'signed-in',
+        name: '账号 B',
+      });
+      await expect(readLiveCookies(a.id, 'bilibili')).resolves.toBe('SESSDATA=账号 A');
+      await expect(readLiveCookies(b.id, 'bilibili')).resolves.toBe('SESSDATA=账号 B');
+      await expect(readLiveCookies(a.id, 'douyin')).resolves.toBe('SESSDATA=抖音 A');
+
+      await rpc.platforms.signOut(inputA);
+      await expect(rpc.platforms.account(inputA)).resolves.toEqual({ status: 'signed-out' });
+      await expect(readLiveCookies(a.id, 'bilibili')).resolves.toBeNull();
+      expect(aBilibili.cookies.flushStore).toHaveBeenCalledOnce();
+      expect(aDouyin.clearData).not.toHaveBeenCalled();
+
+      await rpc.workspaces.remove({ workspaceId: a.id });
+      expect(aBilibili.clearData).toHaveBeenCalledTimes(2);
+      expect(aDouyin.clearData).toHaveBeenCalledOnce();
+      expect(aDouyin.cookies.flushStore).toHaveBeenCalledOnce();
+      expect(bBilibili.clearData).not.toHaveBeenCalled();
+      await expect(rpc.platforms.account(inputA)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(readLiveCookies(b.id, 'bilibili')).resolves.toBe('SESSDATA=账号 B');
+    } finally {
+      close();
     }
   });
 

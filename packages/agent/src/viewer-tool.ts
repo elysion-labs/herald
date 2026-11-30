@@ -4,7 +4,10 @@ import type { LivePlatform } from '@herald/live';
 import { Type } from 'typebox';
 
 /** 只在会话范围内有平台支持观众主页时注册工具。 */
-export function createViewerProfileTools(platforms: readonly LivePlatform[]) {
+export function createViewerProfileTools(
+  platforms: readonly LivePlatform[],
+  readCookie?: (platform: LivePlatform, signal?: AbortSignal) => Promise<string | null>,
+) {
   const eligible = platforms.filter(item => supports([item], 'viewerProfile'));
 
   if (!eligible.length) {
@@ -32,7 +35,8 @@ export function createViewerProfileTools(platforms: readonly LivePlatform[]) {
         throw new Error(`请选择支持观众主页的平台：${eligible.join('、')}`);
       }
 
-      const profile = await adapters[target].fetchViewerProfile?.(viewerId, { signal });
+      const cookie = await readCookie?.(target, signal);
+      const profile = await adapters[target].fetchViewerProfile?.(viewerId, { cookie, signal });
 
       const text = profile
         ? JSON.stringify(profile)

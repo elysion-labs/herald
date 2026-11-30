@@ -12,7 +12,7 @@ import type {
   RoomProfileOptions,
   ViewerProfile,
 } from './index.ts';
-import { field, getJson, parseRoomId, userAgent } from './shared.ts';
+import { field, getJson, parseRoomId, userAgent, viewerProfileRequest } from './shared.ts';
 
 const douyinOrigin = 'https://live.douyin.com';
 
@@ -158,7 +158,7 @@ function douyinProfile(
  */
 async function fetchViewerProfile(
   viewerId: string,
-  { signal }: { signal?: AbortSignal } = {},
+  options: RoomProfileOptions = {},
 ): Promise<ViewerProfile | null> {
   const uid = viewerUid(viewerId.trim());
 
@@ -168,10 +168,10 @@ async function fetchViewerProfile(
 
   const query = new URLSearchParams({ aid: '6383', target_uid: uid });
 
-  const { data: user } = await getJson(`${douyinOrigin}/webcast/user/?${query}`, {
-    headers: { 'user-agent': userAgent, referer: `${douyinOrigin}/` },
-    signal,
-  });
+  const { data: user } = await getJson(
+    `${douyinOrigin}/webcast/user/?${query}`,
+    viewerProfileRequest(`${douyinOrigin}/`, options),
+  );
 
   const secUid = field(user?.sec_uid);
 
@@ -179,7 +179,7 @@ async function fetchViewerProfile(
     return null;
   }
 
-  return douyinProfile(user, await fetchShareInfo(secUid, signal), secUid);
+  return douyinProfile(user, await fetchShareInfo(secUid, options.signal), secUid);
 }
 
 function douyinViewer(user: DouyinUser): LiveViewer {

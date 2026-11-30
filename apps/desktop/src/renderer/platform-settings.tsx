@@ -1,56 +1,50 @@
 import type { LivePlatform } from '@herald/live';
-import { useQuery } from '@tanstack/react-query';
-import { RotateCw } from 'lucide-react';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LogIn, LogOut, RotateCw } from 'lucide-react';
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 
 import { platformLabels, platforms } from '../shared/platforms.ts';
+import { roomsKey } from './live-status.tsx';
 import { PlatformIcon } from './platform-icon.tsx';
 import { RoomBinding } from './room-binding.tsx';
 import { rpc } from './rpc.ts';
 import { useWorkspace } from './workspace-context.ts';
 
-export const platformAccountKey = ['platform-account'];
+export const platformAccountQuery = (workspaceId: string, platform: LivePlatform) =>
+  queryOptions({
+    queryKey: ['platform-account', workspaceId, platform] as const,
+    queryFn: ({ signal }) => rpc.platforms.account({ workspaceId, platform }, { signal }),
+  });
 type OpenLogin = (platform: LivePlatform, trigger: HTMLButtonElement) => void;
+type Account = Awaited<ReturnType<typeof rpc.platforms.account>>;
 
 export function PlatformSettings({ openLogin }: { openLogin: OpenLogin }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>平台账号</CardTitle>
-        <CardDescription>登录状态在所有工作区的浏览器与弹幕连接间共享。</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-4">
-        <div className="grid gap-2">
-          <PlatformAccount platform="bilibili" openLogin={openLogin} />
-        </div>
-        <Separator />
-        <div className="grid gap-2">
-          <PlatformAccount platform="douyin" openLogin={openLogin} />
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-export function WorkspaceRoomSettings() {
-  const { name } = useWorkspace();
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>直播间绑定</CardTitle>
-        <CardDescription>当前工作区 · {name}</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3">
-        {platforms.map(platform => (
-          <RoomBinding key={platform} platform={platform} />
-        ))}
-      </CardContent>
-    </Card>
+    <div className="grid gap-4">
+      {platforms.map(platform => (
+        <Card key={platform}>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2.5">
+              <Avatar>
+                <AvatarFallback>
+                  <PlatformIcon platform={platform} size={20} />
+                </AvatarFallback>
+              </Avatar>
+              {platformLabels[platform]}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <PlatformAccount platform={platform} openLogin={openLogin} />
+            <Separator />
+            <RoomBinding platform={platform} />
+          </CardContent>
+        </Card>
+      ))}
+    </div>
   );
 }
 
@@ -61,57 +55,96 @@ function PlatformAccount({
   platform: LivePlatform;
   openLogin: OpenLogin;
 }) {
+  const { id: workspaceId } = useWorkspace();
+  const client = useQueryClient();
+  const input = { workspaceId, platform };
+  const options = platformAccountQuery(workspaceId, platform);
+  const { queryKey } = options;
+
   const query = useQuery({
-    queryKey: [...platformAccountKey, platform],
-    queryFn: ({ signal }) => rpc.platforms.account(platform, { signal }),
+    ...options,
     refetchInterval: 30000,
+  });
+
+  const signOut = useMutation({
+    mutationFn: () => rpc.platforms.signOut(input),
+    onMutate: () => client.cancelQueries({ queryKey }),
+    onSuccess: async () => {
+      client.setQueryData<Account>(queryKey, { status: 'signed-out' });
+      await client.invalidateQueries({ queryKey: roomsKey(workspaceId) });
+    },
   });
 
   const account = query.data;
   const signedIn = account?.status === 'signed-in';
+  const unavailable = query.isError || account?.status === 'unavailable';
   const label = platformLabels[platform];
-  let detail = '正在检查登录状态…';
-
-  if (signedIn) {
-    detail =
-      [account.name, account.id && `UID ${account.id}`].filter(Boolean).join(' · ') || '已登录';
-  } else if (account?.status === 'signed-out') {
-    detail = '未登录';
-  } else if (query.isError || account?.status === 'unavailable') {
-    detail = '暂时无法验证账号';
-  }
+  const detail = accountDetail(account, unavailable);
 
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      <Avatar size="lg">
-        <AvatarFallback>
-          <PlatformIcon platform={platform} size={22} />
-        </AvatarFallback>
-      </Avatar>
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">{label}</p>
-        <p className="text-muted-foreground truncate text-sm" title={detail} aria-live="polite">
-          {detail}
-        </p>
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto min-w-0">
+          <p className="text-sm font-medium">平台账号</p>
+          <p className="text-muted-foreground truncate text-xs" title={detail} aria-live="polite">
+            {detail}
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`刷新${label}账号`}
+          disabled={query.isFetching || signOut.isPending}
+          onClick={() => {
+            void query.refetch();
+          }}
+        >
+          <RotateCw />
+        </Button>
+        {(signedIn || unavailable) && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={signOut.isPending}
+            onClick={() => signOut.mutate()}
+          >
+            <LogOut data-icon="inline-start" />
+            {signOut.isPending ? '正在退出…' : '退出登录'}
+          </Button>
+        )}
+        {!signedIn && (
+          <Button
+            size="sm"
+            disabled={query.isPending || signOut.isPending}
+            onClick={event => {
+              signOut.reset();
+              openLogin(platform, event.currentTarget);
+            }}
+          >
+            <LogIn data-icon="inline-start" />
+            登录
+          </Button>
+        )}
       </div>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`刷新${label}账号`}
-        disabled={query.isFetching}
-        onClick={() => {
-          void query.refetch();
-        }}
-      >
-        <RotateCw />
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={event => openLogin(platform, event.currentTarget)}
-      >
-        {signedIn ? '管理登录' : '登录'}
-      </Button>
+      {signOut.isError && (
+        <p role="alert" className="text-destructive text-xs">
+          {signOut.error.message}
+        </p>
+      )}
     </div>
   );
+}
+
+function accountDetail(account: Account | undefined, unavailable: boolean) {
+  if (account?.status === 'signed-in') {
+    return (
+      [account.name, account.id && `UID ${account.id}`].filter(Boolean).join(' · ') || '已登录'
+    );
+  }
+
+  if (account?.status === 'signed-out') {
+    return '未登录';
+  }
+
+  return unavailable ? '暂时无法验证账号' : '正在检查登录状态…';
 }

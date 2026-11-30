@@ -1,80 +1,27 @@
-import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-
 import { session } from 'electron';
-import type { WebContents } from 'electron';
+import type { Session, WebContents } from 'electron';
 
-import { platformLogin, webPartition } from '../shared/platforms.ts';
+import { accountPartition, platformLogin, platforms } from '../shared/platforms.ts';
+import { isClearingAccount } from './platform-accounts.ts';
 
-const portals = Object.values(platformLogin);
+export function attachLoginPortals(contents: WebContents, workspaces: () => { id: string }[]) {
+  const domains = new WeakMap<Session, string>();
 
-export async function migrateWebLogin(directory: string) {
-  const marker = join(directory, 'shared-web-session');
-
-  if (existsSync(marker)) {
-    return;
-  }
-
-  const target = session.fromPartition(webPartition).cookies;
-
-  for (const platform of ['bilibili', 'douyin'] as const) {
-    const { domain } = platformLogin[platform];
-    const source = session.fromPartition(`persist:herald-${platform}`).cookies;
-    const old = await source.get({ domain });
-    const existing = await target.get({ domain });
-    const keys = new Set(existing.map(cookieKey));
-
-    for (const cookie of old) {
-      const host = cookie.domain?.replace(/^\./, '');
-
-      if (
-        !host ||
-        (host !== domain && !host.endsWith(`.${domain}`)) ||
-        keys.has(cookieKey(cookie))
-      ) {
-        continue;
-      }
-
-      const url = new URL(`https://${host}`);
-      url.pathname = cookie.path ?? '/';
-
-      try {
-        await target.set({
-          url: url.href,
-          name: cookie.name,
-          value: cookie.value,
-          domain: cookie.hostOnly ? undefined : cookie.domain,
-          path: cookie.path,
-          secure: cookie.secure,
-          httpOnly: cookie.httpOnly,
-          sameSite: cookie.sameSite,
-          expirationDate: cookie.expirationDate,
-        });
-      } catch {
-        console.warn(`无法迁移 ${platform} 的一条登录 Cookie`);
-      }
-    }
-  }
-
-  await target.flushStore();
-  await writeFile(marker, '');
-}
-
-function cookieKey({ domain, path, name }: Electron.Cookie) {
-  return JSON.stringify([domain, path, name]);
-}
-
-export function attachLoginPortals(contents: WebContents) {
   contents.on('will-attach-webview', (event, preferences, params) => {
-    const portal = portals.find(item => item.url === params.src);
+    const platform = platforms.find(item => platformLogin[item].url === params.src);
 
-    if (!portal || params.partition !== webPartition) {
+    const workspace = platform
+      ? workspaces().find(({ id }) => accountPartition(id, platform) === params.partition)
+      : undefined;
+
+    if (!platform || !workspace || isClearingAccount(workspace.id, platform)) {
       event.preventDefault();
 
       return;
     }
 
+    const browser = session.fromPartition(accountPartition(workspace.id, platform));
+    domains.set(browser, platformLogin[platform].domain);
     delete preferences.preload;
     preferences.nodeIntegration = false;
     preferences.nodeIntegrationInSubFrames = false;
@@ -82,18 +29,19 @@ export function attachLoginPortals(contents: WebContents) {
     preferences.sandbox = true;
     preferences.webSecurity = true;
     preferences.webviewTag = false;
-    preferences.session = session.fromPartition(webPartition);
+    preferences.session = browser;
   });
 
   contents.on('did-attach-webview', (_event, guest) => {
+    const domain = domains.get(guest.session);
+
     const allows = (input: string) => {
       const url = URL.parse(input);
 
       return (
+        domain !== undefined &&
         url?.protocol === 'https:' &&
-        portals.some(
-          portal => url.hostname === portal.domain || url.hostname.endsWith(`.${portal.domain}`),
-        )
+        (url.hostname === domain || url.hostname.endsWith(`.${domain}`))
       );
     };
 

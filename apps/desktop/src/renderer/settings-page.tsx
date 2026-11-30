@@ -1,24 +1,23 @@
 import { Link, Navigate } from '@tanstack/react-router';
-import { AudioLines, Bot, FileText, RadioTower, SlidersHorizontal, UserRound } from 'lucide-react';
+import { AudioLines, Bot, FileText, RadioTower, SlidersHorizontal } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { AgentCapabilitySettings, SystemPromptSettings } from './agent-settings.tsx';
 import { AssistantSettingsPanel } from './assistant-settings.tsx';
 import { ModelSettings } from './model-settings.tsx';
-import { PlatformSettings, WorkspaceRoomSettings } from './platform-settings.tsx';
+import { PlatformSettings } from './platform-settings.tsx';
 
 const groups = [
   {
     label: '当前工作区',
     items: [
-      { id: 'rooms', label: '直播间', icon: RadioTower, content: WorkspaceRoomSettings },
+      { id: 'platforms', label: '直播平台', icon: RadioTower, content: PlatformSettings },
       { id: 'assistant', label: '直播助手', icon: AudioLines, content: AssistantSettingsPanel },
     ],
   },
   {
     label: '全局',
     items: [
-      { id: 'accounts', label: '平台账号', icon: UserRound, content: PlatformSettings },
       { id: 'models', label: '模型', icon: SlidersHorizontal, content: ModelSettings },
       { id: 'prompt', label: '系统提示词', icon: FileText, content: SystemPromptSettings },
       { id: 'agent', label: 'Agent 能力', icon: Bot, content: AgentCapabilitySettings },
