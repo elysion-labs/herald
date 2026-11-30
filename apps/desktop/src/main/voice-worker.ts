@@ -111,6 +111,8 @@ function updatePreview() {
 }
 
 function drainSentences(sentences: string[]) {
+  const ended = !vad.isEmpty();
+
   while (!vad.isEmpty()) {
     const text = recognize(vad.front(false).samples);
     vad.pop();
@@ -122,21 +124,27 @@ function drainSentences(sentences: string[]) {
       sentences.push(text);
     }
   }
+
+  return ended;
 }
 
 port.on('message', (event: { data: Float32Array | 'stop' }) => {
   const { data } = event;
   const sentences: string[] = [];
+  let ended = false;
 
   if (data === 'stop') {
     vad.flush();
-    drainSentences(sentences);
+    ended = drainSentences(sentences);
   } else {
     for (let start = 0; start < data.length; start += voiceFrameSize) {
       const frame = data.subarray(start, start + voiceFrameSize);
       vad.acceptWaveform(frame);
       frames.push(frame);
-      drainSentences(sentences);
+
+      if (drainSentences(sentences)) {
+        ended = true;
+      }
 
       if (!vad.isDetected() && frames.length > prerollFrames) {
         frames.shift();
@@ -148,6 +156,7 @@ port.on('message', (event: { data: Float32Array | 'stop' }) => {
 
   port.postMessage({
     speaking: data !== 'stop' && vad.isDetected(),
+    ended,
     preview: data === 'stop' ? '' : preview,
     sentences,
   } satisfies VoiceResult);

@@ -32,10 +32,15 @@ vi.mock('./index.ts', () => ({
         return () => listeners.delete(listener);
       },
       dispose() {},
-      async sendCustomMessage({ content }: { content: string }) {
+      async sendCustomMessage(
+        { content }: { content: string },
+        options?: { triggerTurn?: boolean },
+      ) {
         agent.prompts.push(content);
 
-        return session.prompt(content);
+        if (options?.triggerTurn) {
+          await session.prompt(content);
+        }
       },
       async prompt(_text: string) {
         session.messages.push(message);
@@ -55,7 +60,10 @@ vi.mock('./index.ts', () => ({
 
 const { createConversationRuntime } = await import('./conversation-runtime.ts');
 
-function setup(hasConfiguredAuth = true) {
+function setup(
+  hasConfiguredAuth = true,
+  readVoice?: Parameters<typeof createConversationRuntime>[0]['readVoice'],
+) {
   const rows = ['弹幕甲', '弹幕乙'];
   let cursor = 0;
   const onRunEnd = vi.fn();
@@ -86,6 +94,7 @@ function setup(hasConfiguredAuth = true) {
         },
       };
     },
+    readVoice,
     rename() {},
     onRunEnd,
   });
@@ -152,4 +161,22 @@ describe('Agent 运行结束事件', () => {
 
     expect(onRunEnd).not.toHaveBeenCalled();
   });
+});
+
+it('把主播语音追加到触发轮次，失败保留并在成功后确认消费', async () => {
+  const commit = vi.fn();
+  const { runtime } = setup(true, () => ({ sentences: ['明天给大家开箱'], commit }));
+  agent.prompts.length = 0;
+  agent.outcomes.push('error', 'reply');
+
+  await expect(runtime.remind('a', { kind: 'voice' }, [], () => {})).rejects.toThrow(
+    '模型调用失败',
+  );
+  expect(commit).not.toHaveBeenCalled();
+  await runtime.remind('a', { kind: 'voice' }, [], () => {});
+  expect(agent.prompts.filter(prompt => prompt.startsWith('【主播语音】'))).toEqual([
+    expect.stringContaining('明天给大家开箱'),
+    expect.stringContaining('明天给大家开箱'),
+  ]);
+  expect(commit).toHaveBeenCalledOnce();
 });

@@ -25,6 +25,8 @@ interface Capture {
 export function createVoiceCapture(
   models: ReturnType<typeof createVoiceModels>,
   validate: (target: VoiceTarget) => void,
+  onResult: (target: VoiceTarget, result: VoiceResult) => void,
+  onClose: (target: VoiceTarget) => void,
 ) {
   let active: Capture | undefined;
 
@@ -36,6 +38,7 @@ export function createVoiceCapture(
     active = undefined;
     clearTimeout(capture.expiry);
     capture.worker.kill();
+    onClose(capture.target);
   }
 
   function expire(capture: Capture) {
@@ -101,6 +104,7 @@ export function createVoiceCapture(
       }
 
       validate(capture.target);
+      onResult(capture.target, result);
 
       return result;
     } catch (error) {

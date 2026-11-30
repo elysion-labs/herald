@@ -29,6 +29,7 @@ export function createWorkspaceAssistant(workspace: Workspace, browser: () => Wo
 
       return current?.liveStartedAt && !live.isEnding() ? current.id : undefined;
     },
+    voiceConversation: () => (live.isEnding() ? undefined : workspace.assistantConversation()?.id),
     platforms: workspace.rooms.boundPlatforms,
     isRunning: workspace.isRunning,
     remind: (id, trigger, publish: (turns: ReplyTurns) => void) =>

@@ -3,7 +3,7 @@ import { EventEmitter, on } from 'node:events';
 
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
-import { assistantSettings } from '@herald/live-assistant/settings';
+import { assistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
 import { z } from 'zod';
@@ -38,6 +38,7 @@ const bindingInput = roomInput.extend({ room: z.string().trim().min(1).max(512) 
 const conversationInput = workspaceInput.extend({ id: z.uuid() });
 const voiceToken = z.object({ token: z.uuid() });
 const audioLength = Math.ceil((voiceChunkSize * Float32Array.BYTES_PER_ELEMENT) / 3) * 4;
+
 const coordinate = z.number().int().min(0).max(16384);
 const dimension = coordinate.min(1);
 const viewerId = z.string().trim().min(1).max(128);
@@ -130,14 +131,23 @@ export function createRouter(
     return browsers.get(id);
   }
 
-  const voice = createVoiceCapture(voiceModels, ({ workspaceId, id }) => {
-    if (
-      get(workspaceId).assistantConversation()?.id !== id ||
-      service(workspaceId).live.isEnding()
-    ) {
-      throw new ORPCError('CONFLICT', { message: '只能在当前直播助手会话中收音' });
-    }
-  });
+  const voice = createVoiceCapture(
+    voiceModels,
+    ({ workspaceId, id }) => {
+      if (
+        get(workspaceId).assistantConversation()?.id !== id ||
+        service(workspaceId).live.isEnding()
+      ) {
+        throw new ORPCError('CONFLICT', { message: '只能在当前直播助手会话中收音' });
+      }
+    },
+    ({ workspaceId, id }, result) => {
+      get(workspaceId).addVoice(id, result.sentences);
+      service(workspaceId).assistant.voice(id, result);
+    },
+    ({ workspaceId, id }) =>
+      assistants.get(workspaceId)?.assistant.voice(id, { speaking: false, ended: false }),
+  );
 
   function dispose() {
     voice.close();
@@ -285,7 +295,7 @@ export function createRouter(
         .input(workspaceInput)
         .handler(({ input }) => get(input.workspaceId).getAssistantSettings()),
       saveSettings: os
-        .input(workspaceInput.extend({ settings: assistantSettings.partial() }))
+        .input(workspaceInput.extend({ settings: assistantSettingsUpdate }))
         .handler(({ input }) => get(input.workspaceId).saveAssistantSettings(input.settings)),
       watch: os
         .input(workspaceInput)

@@ -130,6 +130,28 @@ beforeEach(() => fromPartition.mockReset().mockImplementation(() => accountSessi
 afterEach(() => vi.restoreAllMocks());
 
 describe('工作区', () => {
+  it('转写注入和句尾思考可以分别保存，且只影响当前工作区', async () => {
+    const { rpc, close } = setup();
+
+    try {
+      const [current] = await rpc.workspaces.list();
+      const other = await rpc.workspaces.create({ name: '另一个工作区' });
+      const first = { workspaceId: current.id };
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { inject: false } } });
+      await rpc.assistant.saveSettings({ ...first, settings: { voice: { autoThink: false } } });
+      expect((await rpc.assistant.settings(first)).voice).toEqual({
+        inject: false,
+        autoThink: false,
+      });
+      expect((await rpc.assistant.settings({ workspaceId: other.id })).voice).toEqual({
+        inject: true,
+        autoThink: true,
+      });
+    } finally {
+      close();
+    }
+  });
+
   it('提示音设置默认仅直播提醒，保存后重开应用仍生效', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'herald-notifications-'));
 

@@ -54,8 +54,27 @@ interface ConversationRuntimeOptions {
   room: (platform: LivePlatform) => { roomId: string; url: string } | undefined;
   /** 读取游标之后的新弹幕；commit 确认已处理后才推进游标。 */
   readDanmaku: (id: string) => { count: number; text: string; commit(): void } | undefined;
+  readVoice?: (id: string) => VoiceBatch | undefined;
   rename: (title: string, id: string) => void;
   onRunEnd?: (event: AgentRunEnd) => void;
+}
+
+interface VoiceBatch {
+  sentences: readonly string[];
+  commit(): void;
+}
+
+async function appendVoice(session: AgentSession, batch: VoiceBatch | undefined) {
+  if (batch) {
+    await session.sendCustomMessage(
+      {
+        customType: 'herald-voice',
+        display: false,
+        content: `【主播语音】以下是本会话新增的语音转写，可能有识别误差。\n${JSON.stringify(batch.sentences)}`,
+      },
+      { deliverAs: 'nextTurn' },
+    );
+  }
 }
 
 interface PreparedTurn {
@@ -76,6 +95,31 @@ function assertReply(reply: AgentSession['messages'][number] | undefined) {
   }
 }
 
+function reminderReply(session: AgentSession) {
+  const reply = session.messages.at(-1);
+  assertReply(reply);
+
+  if (reply?.role !== 'assistant' || reply.stopReason === 'aborted') {
+    throw new ORPCError('BAD_GATEWAY', { message: '模型未完成这条提醒' });
+  }
+
+  return reply;
+}
+
+function rewindReminder(
+  manager: AgentSession['sessionManager'],
+  before: string | null,
+  kind: ReminderTrigger['kind'],
+) {
+  if (before) {
+    manager.branch(before);
+  } else {
+    manager.resetLeaf();
+  }
+
+  manager.appendCustomEntry('herald-reminder-skipped', { kind });
+}
+
 export function createConversationRuntime({
   store,
   agentDir,
@@ -87,6 +131,7 @@ export function createConversationRuntime({
   platforms,
   room: boundRoom,
   readDanmaku,
+  readVoice,
   readViewerCookie,
   rename,
   onRunEnd,
@@ -94,6 +139,10 @@ export function createConversationRuntime({
   const running = new Set<string>();
   /** 主播对提醒的采纳 / 忽略反馈，在该会话下次运行时作为上下文注入。 */
   const feedback = new Map<string, string[]>();
+
+  function freshVoice(conversation: Conversation) {
+    return conversation.mode === 'assistant' ? readVoice?.(conversation.id) : undefined;
+  }
 
   function trackReplies(session: AgentSession, publish: (turns: LiveTurn[]) => void) {
     // Pi 可能在重试中多次报告 agent_end，等整次调用收尾后再发一次。
@@ -290,6 +339,8 @@ export function createConversationRuntime({
       }
 
       await exclusive(id, async () => {
+        const voice = freshVoice(conversation);
+
         const { session, expandSkills } = await startAgent(
           conversation,
           tools,
@@ -314,11 +365,13 @@ export function createConversationRuntime({
 
           // 聊天不回退分支，弹幕写入会话后即视为已消费。
           fresh?.commit();
+          await appendVoice(session, voice);
 
           await session.prompt(await expandSkills(prepared.text), {
             images: prepared.images.length ? prepared.images : undefined,
           });
 
+          voice?.commit();
           assertReply(session.messages.at(-1));
 
           // agent 没有调用 set_session_title 时，用首条消息兜底，同样写入 jsonl。
@@ -351,6 +404,7 @@ export function createConversationRuntime({
 
       return exclusive(id, async () => {
         let suggested = false;
+        const voice = freshVoice(conversation);
 
         const suggest = createSuggestTool(() => {
           suggested = true;
@@ -366,6 +420,7 @@ export function createConversationRuntime({
         let delivered = false;
 
         try {
+          await appendVoice(session, voice);
           await session.sendCustomMessage(
             {
               customType: reminderType,
@@ -381,28 +436,20 @@ export function createConversationRuntime({
           );
           await session.waitForIdle();
 
-          const reply = session.messages.at(-1);
-          assertReply(reply);
-
-          if (reply?.role !== 'assistant' || reply.stopReason === 'aborted') {
-            throw new ORPCError('BAD_GATEWAY', { message: '模型未完成这条提醒' });
-          }
-
+          const reply = reminderReply(session);
           delivered = suggested || hasReplyText(reply);
           // 模型完成判断（包括 SKIP）后才确认消费；失败回退分支时保留游标供重试。
           fresh?.commit();
+
+          if (delivered) {
+            voice?.commit();
+          }
 
           return { delivered };
         } finally {
           try {
             if (!delivered) {
-              if (before) {
-                manager.branch(before);
-              } else {
-                manager.resetLeaf();
-              }
-
-              manager.appendCustomEntry('herald-reminder-skipped', { kind: trigger.kind });
+              rewindReminder(manager, before, trigger.kind);
             }
           } finally {
             finish({ type: 'reminder', kind: trigger.kind, delivered });

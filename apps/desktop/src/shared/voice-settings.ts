@@ -17,6 +17,7 @@ export const voiceChunkSize = voiceFrameSize * 3;
 
 export interface VoiceResult {
   speaking: boolean;
+  ended: boolean;
   preview: string;
   sentences: string[];
 }
