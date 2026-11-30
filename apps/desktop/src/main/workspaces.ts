@@ -8,9 +8,11 @@ import { defaultAssistantSettings } from '@herald/live-assistant/settings';
 import { ORPCError } from '@orpc/server';
 import { asc, eq } from 'drizzle-orm';
 
+import { platforms } from '../shared/platforms.ts';
 import { openAppSettings } from './app-settings.ts';
 import { openDatabase, schema } from './db/index.ts';
 import { openModelSettings } from './model-settings.ts';
+import { clearPlatformAccount } from './platform-accounts.ts';
 import { openWorkspace } from './workspace.ts';
 
 const removedDirectory = /^([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\.removed$/i;
@@ -20,6 +22,25 @@ function cleanupDirectory(path: string) {
     rmSync(path, { recursive: true, force: true, maxRetries: 3 });
   } catch (error) {
     console.warn('工作区文件清理失败，下次启动会重试', path, error);
+  }
+}
+
+async function cleanupWorkspace(id: string, path: string) {
+  // 保留 .removed 目录作为重试标记，直到两个平台都清理完成。
+  try {
+    const results = await Promise.allSettled(
+      platforms.map(platform => clearPlatformAccount(id, platform)),
+    );
+
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+    }
+
+    cleanupDirectory(path);
+  } catch (error) {
+    console.warn('工作区账号清理失败，下次启动会重试', id, error);
   }
 }
 
@@ -37,7 +58,7 @@ function recoverDirectories(root: string, existing: ReadonlySet<string>) {
     if (existing.has(id)) {
       renameSync(path, join(root, id));
     } else {
-      cleanupDirectory(path);
+      void cleanupWorkspace(id, path);
     }
   }
 }
@@ -146,7 +167,7 @@ export function openWorkspaces(directory: string) {
         .returning(identity)
         .get();
     },
-    remove(id: string) {
+    async remove(id: string) {
       const instance = get(id);
 
       if (instance.isBusy()) {
@@ -175,7 +196,7 @@ export function openWorkspaces(directory: string) {
         create('默认工作区');
       }
 
-      cleanupDirectory(removedPath);
+      await cleanupWorkspace(id, removedPath);
 
       return list();
     },

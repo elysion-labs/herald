@@ -13,7 +13,7 @@ import type {
   RoomProfileOptions,
   ViewerProfile,
 } from './index.ts';
-import { field, getJson, parseRoomId, userAgent } from './shared.ts';
+import { field, getJson, parseRoomId, userAgent, viewerProfileRequest } from './shared.ts';
 
 function plainText(html: string | undefined) {
   const text = html
@@ -75,11 +75,11 @@ async function fetchRoomProfile(
 
 async function fetchViewerProfile(
   viewerId: string,
-  { signal }: { signal?: AbortSignal } = {},
+  options: RoomProfileOptions = {},
 ): Promise<ViewerProfile> {
   const body = await getJson(
     `https://api.bilibili.com/x/web-interface/card?mid=${encodeURIComponent(viewerId)}`,
-    { headers: { 'user-agent': userAgent, referer: 'https://www.bilibili.com/' }, signal },
+    viewerProfileRequest('https://www.bilibili.com/', options),
   );
 
   const card = (body.data?.card ?? {}) as Record<string, unknown>;

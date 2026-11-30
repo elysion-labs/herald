@@ -78,7 +78,7 @@ import { desktopTab, NavigationRail } from './navigation-rail.tsx';
 import type { DesktopTab } from './navigation-rail.tsx';
 import { NotificationSoundListener } from './notification-settings.tsx';
 import { PlatformLoginDialog } from './platform-login-dialog.tsx';
-import { platformAccountKey } from './platform-settings.tsx';
+import { platformAccountQuery } from './platform-settings.tsx';
 import {
   ReminderFailureCard,
   ReminderItem,
@@ -176,6 +176,7 @@ const shellContext = createContext<Shell>({
 
 function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
   const client = useQueryClient();
+  const { id: workspaceId } = useWorkspace();
   const tab = useLocation({ select: location => desktopTab(location.pathname) });
   const hasList = tab === '/chat' || tab === '/memory' || tab === '/settings';
   const [listOpen, setListOpen] = useStoredFlag('herald-list-open', true);
@@ -224,12 +225,26 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
         </div>
         {login && (
           <PlatformLoginDialog
+            key={login.platform}
+            workspaceId={workspaceId}
             platform={login.platform}
             open={login.open}
             trigger={login.trigger}
-            onClose={() => {
+            onClose={confirmed => {
               setLogin({ ...login, open: false });
-              void client.invalidateQueries({ queryKey: [...platformAccountKey, login.platform] });
+
+              if (confirmed) {
+                const { platform } = login;
+                const input = { workspaceId, platform };
+                void client
+                  .query(platformAccountQuery(workspaceId, platform))
+                  .then(account => {
+                    if (account.status === 'signed-in') {
+                      return rpc.rooms.reconnect(input);
+                    }
+                  })
+                  .catch(() => undefined);
+              }
             }}
             onExited={() => setLogin(undefined)}
           />

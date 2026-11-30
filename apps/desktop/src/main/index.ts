@@ -5,7 +5,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme } from 'electron';
 
 import { rpcPortMessage } from '../shared/platforms.ts';
 import { createWorkspaceBrowser } from './browser.ts';
-import { attachLoginPortals, migrateWebLogin } from './login.ts';
+import { attachLoginPortals } from './login.ts';
 import { createRouter } from './router.ts';
 import { openWorkspaces } from './workspaces.ts';
 
@@ -27,7 +27,6 @@ async function start() {
   Menu.setApplicationMenu(null);
 
   const directory = app.getPath('userData');
-  await migrateWebLogin(directory).catch(() => console.warn('无法迁移旧版网页登录状态'));
   const workspaces = openWorkspaces(directory);
   app.once('before-quit', () => workspaces.dispose());
 
@@ -62,7 +61,7 @@ async function start() {
     };
 
     nativeTheme.on('updated', updateColors);
-    attachLoginPortals(contents);
+    attachLoginPortals(contents, workspaces.list);
     const browser = createWorkspaceBrowser(window);
     const { router, dispose } = createRouter(workspaces, browser);
     const handler = new RPCHandler(router);

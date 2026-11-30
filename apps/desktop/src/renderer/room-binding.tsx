@@ -1,7 +1,7 @@
 import type { LivePlatform } from '@herald/live';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUpRight, RotateCw } from 'lucide-react';
+import { ArrowUpRight, Link2, RotateCw } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
@@ -24,7 +24,6 @@ import { platformLabels } from '../shared/platforms.ts';
 import { dialogOrigin } from './dialog-origin.ts';
 import { roomsKey, statusLabels, StatusDot, useRooms } from './live-status.tsx';
 import type { Room } from './live-status.tsx';
-import { PlatformIcon } from './platform-icon.tsx';
 import { rpc } from './rpc.ts';
 import { conversationsKey, useWorkspace } from './workspace-context.ts';
 
@@ -50,23 +49,25 @@ export function RoomBinding({ platform }: { platform: LivePlatform }) {
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <PlatformIcon platform={platform} size={18} />
         <div className="mr-auto min-w-0">
-          <p className="text-sm font-medium">{name}</p>
+          <p className="text-sm font-medium">直播间绑定</p>
           <p className="text-muted-foreground truncate text-xs">
-            {data ? `直播间 ${data.roomId}` : (error?.message ?? '未绑定直播间')}
+            {data
+              ? `房间号 ${data.roomId}`
+              : (error?.message ?? (isPending ? '正在读取…' : '未绑定直播间'))}
           </p>
         </div>
         {data && <RoomStatus room={data} />}
         <DialogTrigger asChild>
           <Button
             ref={trigger}
-            variant="ghost"
+            variant="outline"
             size="sm"
             aria-label={`管理${name}直播间`}
             disabled={isPending}
           >
-            {data ? '管理' : '绑定'}
+            <Link2 data-icon="inline-start" />
+            {data ? '管理绑定' : '绑定直播间'}
           </Button>
         </DialogTrigger>
       </div>

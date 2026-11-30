@@ -201,7 +201,7 @@ function WorkspaceDialog({
     ? {
         title: '删除工作区',
         submit: '删除工作区',
-        description: `删除「${workspace.name}」会永久删除其中的记忆、会话和弹幕，并解除直播间绑定。`,
+        description: `删除「${workspace.name}」会永久删除其中的记忆、会话、弹幕和平台登录数据，并解除直播间绑定。`,
       }
     : actions[action];
 

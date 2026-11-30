@@ -21,6 +21,7 @@ import type { Database } from './db/index.ts';
 import { openLiveRooms } from './live-rooms.ts';
 import { openLiveSessionIndex } from './live-session-index.ts';
 import type { openModelSettings } from './model-settings.ts';
+import { readLiveCookies } from './platform-accounts.ts';
 import { openSessionIndex } from './session-index.ts';
 
 export type { ConversationMode } from './session-index.ts';
@@ -83,6 +84,13 @@ export function openWorkspace({
     danmaku,
     platforms: rooms.boundPlatforms,
     room: platform => rooms.status(platform) ?? undefined,
+    readViewerCookie: (platform, signal) =>
+      readLiveCookies(
+        id,
+        platform,
+        signal,
+        platform === 'bilibili' ? 'https://api.bilibili.com' : undefined,
+      ),
     readDanmaku: conversationId =>
       readDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
   });

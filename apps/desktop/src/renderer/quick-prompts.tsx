@@ -154,7 +154,7 @@ export function QuickPrompts({
             )}
             {!targets.length && !canSummarize && (
               <DropdownMenuItem asChild>
-                <Link to="/settings" search={{ section: 'rooms' }}>
+                <Link to="/settings" search={{ section: 'platforms' }}>
                   绑定直播间以分析主播
                 </Link>
               </DropdownMenuItem>

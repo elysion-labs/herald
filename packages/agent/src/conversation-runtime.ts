@@ -42,6 +42,7 @@ interface Conversation {
 }
 
 interface ConversationRuntimeOptions {
+  readViewerCookie?: Parameters<typeof createViewerProfileTools>[1];
   store: ReturnType<typeof createSessionStore>;
   agentDir: string;
   conversation: (id: string) => Conversation;
@@ -86,6 +87,7 @@ export function createConversationRuntime({
   platforms,
   room: boundRoom,
   readDanmaku,
+  readViewerCookie,
   rename,
   onRunEnd,
 }: ConversationRuntimeOptions) {
@@ -212,7 +214,7 @@ export function createConversationRuntime({
         ...(tools ?? []),
         ...memoryTools,
         createDanmakuTool(danmaku, eligible),
-        ...createViewerProfileTools(eligible),
+        ...createViewerProfileTools(eligible, readViewerCookie),
       ],
       onTitle: canRename(conversation) ? title => rename(title, conversation.id) : undefined,
       ...agentSettings(),

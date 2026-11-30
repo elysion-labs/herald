@@ -175,7 +175,7 @@ function DanmakuEmpty({
       还没有绑定直播间。
       <Link
         to="/settings"
-        search={{ section: 'rooms' }}
+        search={{ section: 'platforms' }}
         className="text-foreground underline underline-offset-3"
       >
         去绑定

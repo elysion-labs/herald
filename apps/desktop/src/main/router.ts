@@ -21,7 +21,7 @@ import {
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import type { createWorkspaceBrowser } from './browser.ts';
-import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import { clearPlatformAccount, getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
 import type { openWorkspace } from './workspace.ts';
 import type { openWorkspaces } from './workspaces.ts';
@@ -108,6 +108,8 @@ export function createRouter(
   }
 
   function service(id: string) {
+    get(id);
+
     return assistants.get(id) ?? attach(id);
   }
 
@@ -133,14 +135,14 @@ export function createRouter(
       rename: os
         .input(workspaceInput.extend({ name: workspaceName }))
         .handler(({ input }) => workspaces.rename(input.workspaceId, input.name)),
-      remove: os.input(workspaceInput).handler(({ input }) => {
+      remove: os.input(workspaceInput).handler(async ({ input }) => {
         const id = input.workspaceId;
 
         if (service(id).live.isEnding()) {
           throw new ORPCError('CONFLICT', { message: '工作区正在下播复盘，请稍后再删除' });
         }
 
-        const rows = workspaces.remove(id);
+        const rows = await workspaces.remove(id);
         assistants.get(id)?.assistant.dispose();
         assistants.delete(id);
 
@@ -161,7 +163,16 @@ export function createRouter(
         .handler(({ input }) => changeBinding(get(input.workspaceId), input.platform, null)),
     },
     platforms: {
-      account: os.input(platform).handler(({ input, signal }) => getPlatformAccount(input, signal)),
+      account: os.input(roomInput).handler(({ input: { workspaceId, platform }, signal }) => {
+        get(workspaceId);
+
+        return getPlatformAccount(workspaceId, platform, signal);
+      }),
+      signOut: os.input(roomInput).handler(async ({ input: { workspaceId, platform } }) => {
+        get(workspaceId);
+        await clearPlatformAccount(workspaceId, platform);
+        get(workspaceId).rooms.connect(platform);
+      }),
     },
     rooms: {
       status: os
@@ -188,10 +199,7 @@ export function createRouter(
           return null;
         }
 
-        const cookie = await readLiveCookies(
-          platform,
-          signal ?? new AbortController().signal,
-        ).catch(() => null);
+        const cookie = await readLiveCookies(workspaceId, platform, signal).catch(() => null);
 
         return adapter.fetchRoomProfile(room.roomId, { cookie, signal });
       }),
