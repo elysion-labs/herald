@@ -1,7 +1,7 @@
 import type { LivePlatform } from '@herald/live';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronDown, LoaderCircle, Shrink, SquareSlash, Zap } from 'lucide-react';
+import { ChevronDown, LoaderCircle, Shrink, Terminal, Zap } from 'lucide-react';
 
 import {
   DropdownMenu,
@@ -130,9 +130,10 @@ export function ComposerCommands({
           variant="ghost"
           size="xs"
           className="composer-action"
+          aria-label="指令"
           disabled={busy}
         >
-          {compacting ? <LoaderCircle className="animate-spin" /> : <SquareSlash />}
+          {compacting ? <LoaderCircle className="animate-spin" /> : <Terminal />}
           <span role="status">{compacting ? '压缩中…' : '指令'}</span>
           <ChevronDown data-icon="inline-end" />
         </InputGroupButton>
