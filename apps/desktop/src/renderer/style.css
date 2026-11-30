@@ -1001,7 +1001,10 @@ a:focus-visible {
   flex-direction: column;
   animation: fade-in 200ms ease both;
 }
+/* 列宽固定为面板宽度：否则网格列按最长的一行撑开，卡片超出面板、出现横向滚动条。 */
 .suggestion-list {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent) transparent;
   overscroll-behavior: contain;
@@ -1009,6 +1012,8 @@ a:focus-visible {
 .suggestion-card,
 .assistant-settings-change-card {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
@@ -1079,6 +1084,16 @@ a:focus-visible {
   color: var(--warning);
   font-size: 12px;
   line-height: 1.5;
+}
+.suggestion-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 表格、代码块这类无法换行的内容只在自己内部横向滚动，不撑宽卡片。 */
+.suggestion-body :is(table, pre) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .suggestion-body .chat-markdown {
   font-size: 13px;
