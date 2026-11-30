@@ -1,11 +1,28 @@
+import type { createMemoryAgentTools } from '@herald/memory-tool';
 import { describe, expect, it, vi } from 'vite-plus/test';
+
+type VerifyEvidence = Parameters<typeof createMemoryAgentTools>[0]['verifyEvidence'];
 
 const agent = vi.hoisted(() => ({
   /** 每次运行发出的提醒内容。 */
   prompts: [] as string[],
   /** 依次决定每次运行模型的结果。 */
   outcomes: [] as ('error' | 'skip' | 'reply')[],
+  verifyEvidence: undefined as VerifyEvidence | undefined,
 }));
+
+vi.mock(import('@herald/memory-tool'), async importOriginal => {
+  const original = await importOriginal();
+
+  return {
+    ...original,
+    createMemoryAgentTools(options) {
+      agent.verifyEvidence = options.verifyEvidence;
+
+      return original.createMemoryAgentTools(options);
+    },
+  };
+});
 
 vi.mock('./index.ts', () => ({
   createLiveAgent: () => {
@@ -79,7 +96,7 @@ function setup(
       } as never),
     agentSettings: () => ({}),
     memory: { digest: () => undefined } as never,
-    danmaku: {} as never,
+    danmaku: { find: () => undefined } as never,
     platforms: () => ['bilibili'],
     room: () => undefined,
     readDanmaku() {
@@ -179,4 +196,23 @@ it('把主播语音追加到触发轮次，失败保留并在成功后确认消�
     expect.stringContaining('明天给大家开箱'),
   ]);
   expect(commit).toHaveBeenCalledOnce();
+});
+
+it('记忆工具接受本轮语音原文，拒绝改写和与引文分开的 UID', async () => {
+  const { runtime } = setup(true, () => ({
+    sentences: ['明天给大家开箱', '观众 UID 456'],
+    commit() {},
+  }));
+
+  await runtime.remind('a', { kind: 'voice' }, [], () => {});
+  const verify = agent.verifyEvidence;
+  const fact = '明天开箱';
+
+  expect(verify?.({ fact, quote: '明天给大家开箱' }, 'streamer', undefined)).toMatchObject({
+    type: 'streamer',
+  });
+  expect(verify?.({ fact, quote: '明天我们开箱' }, 'streamer', undefined)).toBeUndefined();
+  expect(
+    verify?.({ fact, quote: '明天给大家开箱', viewerId: '456' }, 'streamer', 'bilibili'),
+  ).toBeUndefined();
 });

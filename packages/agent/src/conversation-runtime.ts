@@ -204,8 +204,12 @@ export function createConversationRuntime({
     }
   }
 
-  /** 选模型、组装记忆工具并创建 agent；streamerText 用于核验主播提供的记忆。 */
-  async function startAgent(conversation: Conversation, tools: AgentTools, streamerText: string) {
+  /** 选模型、组装记忆工具并创建 agent；主播本轮的文字与语音都可以作为引文。 */
+  async function startAgent(
+    conversation: Conversation,
+    tools: AgentTools,
+    streamerSources: readonly string[],
+  ) {
     const { modelRuntime, model, thinking } = await currentModel(conversation.id);
 
     const available = model
@@ -224,7 +228,6 @@ export function createConversationRuntime({
 
     // 主播消息的溯源 ID 只写进记忆记录，不放进工具描述，保持提示缓存稳定。
     const sourceId = randomUUID();
-    const identifiers = streamerText.match(/[a-z\d_-]+/gi);
 
     const memoryTools = createMemoryAgentTools({
       memory,
@@ -244,9 +247,9 @@ export function createConversationRuntime({
 
         if (
           id === streamerSource &&
-          streamerText &&
-          streamerText.includes(excerpt) &&
-          (!uid || identifiers?.includes(uid))
+          streamerSources.some(
+            text => text.includes(excerpt) && (!uid || text.match(/[a-z\d_-]+/gi)?.includes(uid)),
+          )
         ) {
           return { id: sourceId, type: 'streamer' };
         }
@@ -341,11 +344,10 @@ export function createConversationRuntime({
       await exclusive(id, async () => {
         const voice = freshVoice(conversation);
 
-        const { session, expandSkills } = await startAgent(
-          conversation,
-          tools,
+        const { session, expandSkills } = await startAgent(conversation, tools, [
           prepared.streamerText,
-        );
+          ...(voice?.sentences ?? []),
+        ]);
 
         const finish = trackReplies(session, publish);
 
@@ -410,7 +412,12 @@ export function createConversationRuntime({
           suggested = true;
         });
 
-        const { session } = await startAgent(conversation, [...(tools ?? []), suggest], '');
+        const { session } = await startAgent(
+          conversation,
+          [...(tools ?? []), suggest],
+          voice?.sentences ?? [],
+        );
+
         const manager = session.sessionManager;
         const before = manager.getLeafId();
         const sourcePlatforms = 'platform' in trigger ? [trigger.platform] : platforms();
