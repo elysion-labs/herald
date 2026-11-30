@@ -931,13 +931,33 @@ function ChatTranscript({
   );
 }
 
-function useStartLiveOverlay(conversation?: Conversation) {
-  const [preparing, setPreparing] = useState(false);
+/**
+ * 选了「先在这里准备」后，本次运行内不再为这场会话弹出遮罩：切到别的页面再回来也一样。
+ * 收起后把焦点交给输入框，直接进入对话。
+ */
+function useStartLiveOverlay(
+  conversation: Conversation | undefined,
+  input: React.RefObject<HTMLTextAreaElement | null>,
+) {
+  const key = conversation ? `herald:preparing:${conversation.id}` : undefined;
+  const [dismissed, setPreparing] = useState(false);
+  // 会话数据可能晚于首次渲染到达，每次渲染都读一下已保存的选择。
+  const preparing = dismissed || Boolean(key && sessionStorage.getItem(key));
 
   const visible =
     conversation?.mode === 'assistant' && conversation.liveStartedAt === null && !preparing;
 
-  return { visible, dismiss: () => setPreparing(true) };
+  return {
+    visible,
+    dismiss: () => {
+      if (key) {
+        sessionStorage.setItem(key, '1');
+      }
+
+      setPreparing(true);
+      requestAnimationFrame(() => input.current?.focus());
+    },
+  };
 }
 
 function useComposerPlacement(
@@ -998,7 +1018,7 @@ function ChatSession({ id }: { id: string }) {
 
   const history = useQuery({ ...historyQuery, refetchOnWindowFocus: false });
   const conversation = useConversations().data?.find(item => item.id === id);
-  const startOverlay = useStartLiveOverlay(conversation);
+  const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
 
