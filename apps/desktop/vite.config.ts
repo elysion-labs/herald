@@ -9,6 +9,11 @@ import type { Plugin } from 'vite-plus';
 
 import desktopPackage from './package.json' with { type: 'json' };
 
+const desktopMetadata = {
+  __HERALD_NAME__: JSON.stringify(desktopPackage.productName),
+  __HERALD_VERSION__: JSON.stringify(desktopPackage.version),
+};
+
 const devCsp: Plugin = {
   name: 'herald:dev-csp',
   apply: 'serve',
@@ -46,6 +51,7 @@ export default defineConfig(
   {
     veldora: {
       main: {
+        define: desktopMetadata,
         build: {
           externalizeDeps: {
             exclude: Object.keys(desktopPackage.dependencies).filter(name =>
@@ -57,7 +63,11 @@ export default defineConfig(
       preload: {
         build: { rolldownOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
       },
-      renderer: { plugins: [react(), tailwindcss(), devCsp], resolve: { tsconfigPaths: true } },
+      renderer: {
+        define: desktopMetadata,
+        plugins: [react(), tailwindcss(), devCsp],
+        resolve: { tsconfigPaths: true },
+      },
     },
   },
   { stylistic: true },
