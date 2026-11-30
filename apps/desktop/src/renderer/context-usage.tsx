@@ -20,7 +20,7 @@ const warnAt = 0.8;
 
 /** 已用上下文占窗口的比例；没有数据或未知窗口时为 0。 */
 function usageRatio(usage: Usage | undefined) {
-  return usage?.contextWindow ? usage.contextTokens / usage.contextWindow : 0;
+  return usage?.contextWindow ? (usage.contextTokens ?? 0) / usage.contextWindow : 0;
 }
 
 function Ring({ ratio }: { ratio: number }) {
@@ -70,6 +70,10 @@ function WindowUsage({ usage }: { usage: Usage }) {
 
   if (!usage.contextWindow) {
     return <p className="text-muted-foreground">已使用 0% · 暂无上下文数据</p>;
+  }
+
+  if (usage.contextTokens === null) {
+    return <p className="text-muted-foreground">等待下一次回复更新上下文占用</p>;
   }
 
   return (
@@ -122,6 +126,7 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
 
   const ratio = usageRatio(data);
   const percent = Math.round(ratio * 100);
+  const usageLabel = data?.contextTokens === null ? '—' : `${percent}%`;
   const [reason, setReason] = useState<'hover' | 'click'>();
 
   // 悬停打开、点击也可切换；卡片与其他弹出层同一套样式。
@@ -135,7 +140,9 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
           type="button"
           size="xs"
           className="composer-action tabular-nums"
-          aria-label={`上下文已使用 ${percent}%`}
+          aria-label={
+            data?.contextTokens === null ? '上下文占用待更新' : `上下文已使用 ${usageLabel}`
+          }
           onPointerEnter={event => {
             if (event.pointerType === 'mouse') {
               setReason(current => current ?? 'hover');
@@ -148,7 +155,7 @@ export function ContextUsage({ id, side }: { id: string; side: 'top' | 'bottom' 
           }}
         >
           <Ring ratio={ratio} />
-          <span>{percent}%</span>
+          <span>{usageLabel}</span>
         </InputGroupButton>
       </PopoverTrigger>
       <PopoverContent
