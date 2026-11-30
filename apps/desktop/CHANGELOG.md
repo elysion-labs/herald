@@ -1,5 +1,11 @@
 # desktop
 
+## 0.1.0-beta.1
+
+### Minor Changes
+
+- fdee08c: 设置旁新增版本信息，可查看当前版本和更新日志。发现新版本时，Herald 会显示发布说明，并提供「前往下载」「稍后」和「跳过此版本」三个选项。
+
 ## 0.1.0-beta.0
 
 ### Minor Changes
