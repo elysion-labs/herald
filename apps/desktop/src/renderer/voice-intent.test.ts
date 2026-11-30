@@ -21,9 +21,15 @@ describe('voice intent', () => {
 
   it('starts on broadcast unless explicitly disabled', () => {
     expect(shouldResumeVoice(undefined, idle, live)).toBe(true);
-    expect(shouldResumeVoice('off', idle, live)).toBe(false);
+    expect(shouldResumeVoice('off', idle, live)).toBe(true);
     expect(shouldResumeVoice('off', undefined, live)).toBe(false);
     expect(shouldResumeVoice(undefined, undefined, idle)).toBe(false);
+  });
+
+  it('starts on every new broadcast even after a manual stop, but keeps the stop on restart', () => {
+    expect(shouldResumeVoice('off', idle, live)).toBe(true);
+    expect(shouldResumeVoice('off', undefined, live)).toBe(false);
+    expect(shouldResumeVoice('off', live, { ...live, visible: false })).toBe(false);
   });
 
   it('never starts automatically before going live', () => {

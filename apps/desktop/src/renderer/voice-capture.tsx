@@ -18,7 +18,7 @@ import { InputGroupButton } from '@/components/ui/input-group';
 import type { VoiceResult } from '../shared/voice-settings.ts';
 import { rpc } from './rpc.ts';
 import { openVoiceAudio } from './voice-audio.ts';
-import { readVoiceIntent, saveVoiceIntent, shouldResumeVoice } from './voice-intent.ts';
+import { readVoiceIntent, saveVoiceIntent, shouldResumeVoice, wentLive } from './voice-intent.ts';
 import type { VoiceIntent } from './voice-intent.ts';
 import { voiceModelQuery, voiceSettingsQuery } from './voice-settings.tsx';
 
@@ -283,6 +283,7 @@ export function VoiceCaptureProvider({
   const [intent, setIntent] = useState(() => readVoiceIntent(localStorage, workspaceId));
   const previous = useRef<Parameters<typeof shouldResumeVoice>[1]>(undefined);
   const pendingResume = useRef(false);
+  const forceResume = useRef(false);
   const available = model.data?.state === 'ready';
   const canStart = Boolean(target && available && settings.data);
   const readyToDecide = !model.isPending && !settings.isPending;
@@ -291,8 +292,8 @@ export function VoiceCaptureProvider({
   const button = voiceButton(voice, intent, canStart, needsModel, voice.error || queryProblem);
   const canToggle = Boolean(target) && button.canToggle;
 
-  const resume = useEffectEvent(() => {
-    if (canStart && intent !== 'off' && voice.phase === 'idle') {
+  const resume = useEffectEvent((force: boolean) => {
+    if (canStart && (force || intent !== 'off') && voice.phase === 'idle') {
       void voice.start();
     }
   });
@@ -302,6 +303,12 @@ export function VoiceCaptureProvider({
 
     if (!target) {
       pendingResume.current = false;
+    } else if (wentLive(previous.current, current)) {
+      // 开播默认开始转写：上一场的手动停止不带到新的一场。
+      saveVoiceIntent(localStorage, workspaceId, 'on');
+      setIntent('on');
+      pendingResume.current = true;
+      forceResume.current = true;
     } else if (shouldResumeVoice(intent, previous.current, current)) {
       pendingResume.current = true;
     }
@@ -312,9 +319,10 @@ export function VoiceCaptureProvider({
 
     if (pendingResume.current && readyToDecide) {
       pendingResume.current = false;
-      resume();
+      resume(forceResume.current);
+      forceResume.current = false;
     }
-  }, [id, target, liveStartedAt, visible, ending, readyToDecide, intent]);
+  }, [id, workspaceId, target, liveStartedAt, visible, ending, readyToDecide, intent]);
 
   function toggle() {
     if (!canToggle) {

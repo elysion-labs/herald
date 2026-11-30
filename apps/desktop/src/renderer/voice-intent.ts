@@ -6,22 +6,31 @@ interface VoiceVisit {
   ending: boolean;
 }
 
+/** 这次变化是否是开播：同一页面里从未开播变成新的一场。重启应用时没有上一状态，不算开播。 */
+export function wentLive(previous: VoiceVisit | undefined, current: VoiceVisit) {
+  return (
+    previous !== undefined &&
+    !current.ending &&
+    current.liveStartedAt !== null &&
+    current.liveStartedAt !== previous.liveStartedAt
+  );
+}
+
 /**
- * 是否自动开始收音：开播时，或在直播中回到助手页、切回工作区、重启应用时恢复；
- * 主播手动停止过（intent 为 off）、正在下播或还没开播时都不自动开始。
+ * 是否自动开始收音。模型已下载时，每次开播都默认开始，不受上一场手动停止的影响；
+ * 直播中回到助手页、切回工作区或重启应用时，按本场的手动选择恢复；还没开播时不自动开始。
  */
 export function shouldResumeVoice(
   intent: VoiceIntent | undefined,
   previous: VoiceVisit | undefined,
   current: VoiceVisit,
 ) {
-  // 只在直播中自动收音；没开播时只能手动点麦克风开始。
-  if (intent === 'off' || current.ending || current.liveStartedAt === null) {
-    return false;
+  if (wentLive(previous, current)) {
+    return true;
   }
 
-  if (current.liveStartedAt !== previous?.liveStartedAt) {
-    return true;
+  if (intent === 'off' || current.ending || current.liveStartedAt === null) {
+    return false;
   }
 
   return !previous || (current.visible && !previous.visible);
