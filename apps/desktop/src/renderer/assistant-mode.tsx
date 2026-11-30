@@ -83,10 +83,20 @@ export function LiveControl({ conversation }: { conversation: Conversation }) {
   );
 }
 
-/** 未开播的助手会话可以直接开播，或收起遮罩后先准备。 */
-export function StartLiveOverlay({ onDismiss }: { onDismiss: () => void }) {
+/** 未开播时可以直接开播，或新建普通会话做准备。 */
+export function StartLiveOverlay({
+  onPrepare,
+  preparing,
+  prepareError,
+}: {
+  onPrepare: () => void;
+  preparing: boolean;
+  prepareError?: string;
+}) {
   const { data: rooms, error, isPending, refetch } = useRooms();
   const { mutation, busy } = useLiveAction('start');
+  const actionError = prepareError ?? mutation.error?.message;
+  const pending = busy || preparing;
 
   return (
     <div className="start-live-overlay">
@@ -114,27 +124,28 @@ export function StartLiveOverlay({ onDismiss }: { onDismiss: () => void }) {
           </div>
         )}
         <div className="mt-2 grid w-full justify-items-center gap-2">
-          {mutation.error && (
+          {actionError && (
             <p role="alert" className="text-destructive max-w-full text-xs wrap-anywhere">
-              {mutation.error.message}
+              {actionError}
             </p>
           )}
           <Button
             size="lg"
             className="h-10 w-full max-w-50 rounded-lg"
-            disabled={!rooms?.length || busy}
+            disabled={!rooms?.length || pending}
             onClick={() => mutation.mutate()}
           >
-            {busy ? <LoaderCircle className="animate-spin" /> : <Radio />}
+            <LiveActionIcon busy={busy} active={false} />
             {busy ? '正在开播…' : '开播'}
           </Button>
           <Button
             variant="link"
             size="sm"
             className="text-muted-foreground text-xs"
-            onClick={onDismiss}
+            disabled={pending}
+            onClick={onPrepare}
           >
-            先在这里准备
+            {preparing ? '正在新建会话…' : '在新会话中准备'}
           </Button>
         </div>
       </div>

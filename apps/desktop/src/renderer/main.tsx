@@ -577,6 +577,8 @@ function ConversationBody({
   conversation: Conversation;
   showDanmakuToggle?: boolean;
 }) {
+  const awaitingLive = conversation.mode === 'assistant' && conversation.liveStartedAt === null;
+
   return (
     <main className="flex h-full min-w-0 flex-col" aria-label="会话内容">
       {showDanmakuToggle && <DanmakuToggle />}
@@ -585,7 +587,11 @@ function ConversationBody({
         isAssistant={conversation.mode === 'assistant'}
       />
       <div className="relative min-h-0 flex-1">
-        <ChatSession key={conversation.id} id={conversation.id} />
+        <ChatSession
+          key={conversation.id}
+          conversation={conversation}
+          awaitingLive={awaitingLive}
+        />
       </div>
     </main>
   );
@@ -1046,33 +1052,16 @@ function ChatTranscript({
   );
 }
 
-/**
- * 选了「先在这里准备」后，本次运行内不再为这场会话弹出遮罩：切到别的页面再回来也一样。
- * 收起后把焦点交给输入框，直接进入对话。
- */
-function useStartLiveOverlay(
-  conversation: Conversation | undefined,
-  input: React.RefObject<HTMLTextAreaElement | null>,
-) {
-  const key = conversation ? `herald:preparing:${conversation.id}` : undefined;
-  const [dismissed, setPreparing] = useState(false);
-  // 会话数据可能晚于首次渲染到达，每次渲染都读一下已保存的选择。
-  const preparing = dismissed || Boolean(key && sessionStorage.getItem(key));
+function StartLivePrompt() {
+  const create = useCreateConversation();
 
-  const visible =
-    conversation?.mode === 'assistant' && conversation.liveStartedAt === null && !preparing;
-
-  return {
-    visible,
-    dismiss: () => {
-      if (key) {
-        sessionStorage.setItem(key, '1');
-      }
-
-      setPreparing(true);
-      requestAnimationFrame(() => input.current?.focus());
-    },
-  };
+  return (
+    <StartLiveOverlay
+      onPrepare={() => create.mutate()}
+      preparing={create.isPending}
+      prepareError={create.error?.message}
+    />
+  );
 }
 
 function useComposerPlacement(
@@ -1125,7 +1114,14 @@ function useComposerPlacement(
   }, [body, composer, centered]);
 }
 
-function ChatSession({ id }: { id: string }) {
+function ChatSession({
+  conversation,
+  awaitingLive,
+}: {
+  conversation: Conversation;
+  awaitingLive: boolean;
+}) {
+  const { id } = conversation;
   const { id: workspaceId } = useWorkspace();
   const input = useRef<HTMLTextAreaElement>(null);
   const chatBody = useRef<HTMLDivElement>(null);
@@ -1140,8 +1136,6 @@ function ChatSession({ id }: { id: string }) {
   };
 
   const history = useQuery({ ...historyQuery, refetchOnWindowFocus: false });
-  const conversation = useConversations().data?.find(item => item.id === id);
-  const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
   const compactionKey = [...workspaceKey(workspaceId), 'compact', id];
@@ -1181,8 +1175,7 @@ function ChatSession({ id }: { id: string }) {
     },
   });
 
-  const centered =
-    !startOverlay.visible && history.data?.length === 0 && !send.isPending && !reminder;
+  const centered = !awaitingLive && history.data?.length === 0 && !send.isPending && !reminder;
 
   const busy = send.isPending || compacting;
 
@@ -1198,13 +1191,8 @@ function ChatSession({ id }: { id: string }) {
           replies={replies}
           reminder={reminder}
         />
-        {startOverlay.visible && <StartLiveOverlay onDismiss={startOverlay.dismiss} />}
-        <div
-          ref={composer}
-          className="chat-composer"
-          data-centered={centered}
-          inert={startOverlay.visible}
-        >
+        {awaitingLive && <StartLivePrompt />}
+        <div ref={composer} className="chat-composer" data-centered={centered} inert={awaitingLive}>
           {centered && <h2 className="chat-welcome">今天想聊点什么？</h2>}
           <ChatComposer
             id={id}
