@@ -270,6 +270,9 @@ export function createRouter(
       settings: os
         .input(workspaceInput)
         .handler(({ input }) => get(input.workspaceId).getAssistantSettings()),
+      watchSettings: os
+        .input(workspaceInput)
+        .handler(({ input, signal }) => get(input.workspaceId).watchAssistantSettings(signal)),
       saveSettings: os
         .input(workspaceInput.extend({ settings: assistantSettingsUpdate }))
         .handler(({ input }) => get(input.workspaceId).saveAssistantSettings(input.settings)),

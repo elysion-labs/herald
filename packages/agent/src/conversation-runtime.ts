@@ -10,6 +10,8 @@ import { createMemoryAgentTools, streamerSource } from '@herald/memory-tool';
 import type { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 
+import { createAssistantSettingsTools } from './assistant-settings-tools.ts';
+import type { AssistantSettingsAccess } from './assistant-settings-tools.ts';
 import { reminderType, subscribeToReplies } from './conversation-messages.ts';
 import type { AgentSession, LiveTurn } from './conversation-messages.ts';
 import type { createSessionStore } from './index.ts';
@@ -48,6 +50,7 @@ interface ConversationRuntimeOptions {
   conversation: (id: string) => Conversation;
   currentModel: (id: string) => Promise<Pick<AgentOptions, 'modelRuntime' | 'model' | 'thinking'>>;
   agentSettings: () => Pick<AgentOptions, 'systemPromptExtra' | 'builtinTools'>;
+  assistantSettings?: AssistantSettingsAccess;
   memory: ReturnType<typeof openMemoryLibrary>;
   danmaku: DanmakuStore;
   platforms: () => readonly LivePlatform[];
@@ -82,6 +85,7 @@ export function createConversationRuntime({
   conversation: getConversation,
   currentModel,
   agentSettings,
+  assistantSettings,
   memory,
   danmaku,
   platforms,
@@ -156,7 +160,7 @@ export function createConversationRuntime({
   }
 
   /** 选模型、组装记忆工具并创建 agent；streamerText 用于核验主播提供的记忆。 */
-  async function startAgent(conversation: Conversation, tools: AgentTools, streamerText: string) {
+  async function startAgent(conversation: Conversation, tools: AgentTools, streamerText?: string) {
     const { modelRuntime, model, thinking } = await currentModel(conversation.id);
 
     const available = model
@@ -175,7 +179,11 @@ export function createConversationRuntime({
 
     // 主播消息的溯源 ID 只写进记忆记录，不放进工具描述，保持提示缓存稳定。
     const sourceId = randomUUID();
-    const identifiers = streamerText.match(/[a-z\d_-]+/gi);
+    const identifiers = streamerText?.match(/[a-z\d_-]+/gi);
+
+    const settingsTools = assistantSettings
+      ? createAssistantSettingsTools(assistantSettings, conversation.id, Boolean(streamerText))
+      : [];
 
     const memoryTools = createMemoryAgentTools({
       memory,
@@ -213,6 +221,7 @@ export function createConversationRuntime({
       tools: [
         ...(tools ?? []),
         ...memoryTools,
+        ...settingsTools,
         createDanmakuTool(danmaku, eligible),
         ...createViewerProfileTools(eligible, readViewerCookie),
       ],
@@ -356,7 +365,7 @@ export function createConversationRuntime({
           suggested = true;
         });
 
-        const { session } = await startAgent(conversation, [...(tools ?? []), suggest], '');
+        const { session } = await startAgent(conversation, [...(tools ?? []), suggest]);
         const manager = session.sessionManager;
         const before = manager.getLeafId();
         const sourcePlatforms = 'platform' in trigger ? [trigger.platform] : platforms();

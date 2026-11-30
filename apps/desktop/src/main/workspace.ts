@@ -5,24 +5,21 @@ import { join } from 'node:path';
 import { createConversationRuntime } from '@herald/agent';
 import type { AgentRunEnd, AgentTools } from '@herald/agent';
 import { openDanmakuStore } from '@herald/danmaku';
-import { defaultAssistantSettings, mergeAssistantSettings } from '@herald/live-assistant/settings';
-import type { AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
-import { eq } from 'drizzle-orm';
 
 import type { Attachment } from '../shared/attachments.ts';
 import type { ChatModelChoice } from '../shared/model-settings.ts';
 import type { openAppSettings } from './app-settings.ts';
 import { prepareConversationInput } from './conversation-input.ts';
 import { readDanmaku } from './danmaku-cursor.ts';
-import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
 import { openLiveRooms } from './live-rooms.ts';
 import { openLiveSessionIndex } from './live-session-index.ts';
 import type { openModelSettings } from './model-settings.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { openSessionIndex } from './session-index.ts';
+import { openWorkspaceAssistantSettings } from './workspace-assistant-settings.ts';
 
 export type { ConversationMode } from './session-index.ts';
 
@@ -50,7 +47,7 @@ export function openWorkspace({
   const rooms = openLiveRooms(db, id);
   const danmaku = openDanmakuStore(db, id);
   const unsubscribe = rooms.onMessage(message => danmaku.add(message));
-  const { workspaces } = schema;
+  const assistantSettings = openWorkspaceAssistantSettings(db, id);
 
   const sessions = openSessionIndex(db, directory, id);
   const liveSessions = openLiveSessionIndex(db, id, sessions, danmaku);
@@ -79,6 +76,10 @@ export function openWorkspace({
     rename: sessions.rename,
     currentModel: conversationId => models.current(conversationId),
     agentSettings: settings.agent,
+    assistantSettings: {
+      get: assistantSettings.getAssistantSettings,
+      update: assistantSettings.updateAssistantSettings,
+    },
     onRunEnd,
     memory,
     danmaku,
@@ -95,17 +96,6 @@ export function openWorkspace({
       readDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
   });
 
-  function getAssistantSettings() {
-    return mergeAssistantSettings(
-      defaultAssistantSettings,
-      db
-        .select({ assistant: workspaces.assistant })
-        .from(workspaces)
-        .where(eq(workspaces.id, id))
-        .get()?.assistant,
-    );
-  }
-
   return {
     id,
     memory,
@@ -114,13 +104,7 @@ export function openWorkspace({
     ...sessions,
     ...liveSessions,
     ...runtime,
-    getAssistantSettings,
-    saveAssistantSettings(input: AssistantSettingsUpdate) {
-      const assistant = mergeAssistantSettings(getAssistantSettings(), input);
-      db.update(workspaces).set({ assistant }).where(eq(workspaces.id, id)).run();
-
-      return assistant;
-    },
+    ...assistantSettings,
     list() {
       const bound = rooms.boundPlatforms();
 

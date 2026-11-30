@@ -2,7 +2,7 @@ import type { LiveCapability, LivePlatformInfo } from '@herald/live';
 import { giftPaces } from '@herald/live-assistant/settings';
 import type { AssistantSettings, AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   Card,
@@ -28,6 +28,7 @@ import { giftPaceLabels } from './assistant-setting-changes.tsx';
 import { AssistantSettingsFiles } from './assistant-settings-files.tsx';
 import { useRooms } from './live-status.tsx';
 import { rpc } from './rpc.ts';
+import { keepSubscribed } from './subscription.ts';
 import { assistantSettingsKey, useWorkspace } from './workspace-context.ts';
 
 const capabilitiesQuery = {
@@ -69,13 +70,38 @@ function useAssistantSettings() {
   const client = useQueryClient();
   const { id: workspaceId } = useWorkspace();
   const queryKey = assistantSettingsKey(workspaceId);
-  const query = useQuery({ queryKey, queryFn: () => rpc.assistant.settings({ workspaceId }) });
+
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => rpc.assistant.settings({ workspaceId }, { signal }),
+  });
 
   const save = useMutation({
     mutationFn: (input: AssistantSettingsUpdate) =>
       rpc.assistant.saveSettings({ workspaceId, settings: input }),
-    onSuccess: saved => client.setQueryData(queryKey, saved),
+    onSuccess: () => client.invalidateQueries({ queryKey }),
   });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void keepSubscribed({
+      signal,
+      async run(connected) {
+        const stream = await rpc.assistant.watchSettings({ workspaceId }, { signal });
+        connected();
+
+        for await (const _ of stream) {
+          await client.invalidateQueries({ queryKey: assistantSettingsKey(workspaceId) });
+        }
+      },
+      onConnected() {},
+      onDisconnected: error => console.warn('直播助手设置订阅断开', error),
+    });
+
+    return () => controller.abort();
+  }, [client, workspaceId]);
 
   return { query, save };
 }
