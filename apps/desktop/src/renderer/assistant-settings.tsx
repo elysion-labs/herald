@@ -167,7 +167,7 @@ function SubField({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 pl-4">
+    <div className="settings-row flex items-center justify-between gap-4 pl-4">
       <div className="text-muted-foreground flex flex-col gap-1 text-sm">
         <label htmlFor={id}>{label}</label>
         {notice && <FieldDescription id={`${id}-capability`}>{notice}</FieldDescription>}

@@ -1505,3 +1505,19 @@ svg.lucide-chevron-down {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* 设置的每一行在悬停时铺一层很浅的底色，提示标题和右侧控件属于同一项。
+   用负外边距抵消内边距，文字仍与分组标题对齐。 */
+.settings-content :is([data-slot='field'][data-orientation='horizontal'], .settings-row) {
+  margin: -6px -10px;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius) - 2px);
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) {
+  .settings-content
+    :is([data-slot='field'][data-orientation='horizontal'], .settings-row):hover:not(
+      [data-disabled='true']
+    ) {
+    background: color-mix(in srgb, var(--secondary) 55%, transparent);
+  }
+}
