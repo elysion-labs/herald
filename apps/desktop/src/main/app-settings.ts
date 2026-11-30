@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultSystemPrompt } from '@herald/agent';
 import { eq } from 'drizzle-orm';
 import { shell } from 'electron';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 import { agentSettings, defaultAgentSettings } from '../shared/agent-settings.ts';
 import type { AgentSettings } from '../shared/agent-settings.ts';
@@ -16,6 +16,8 @@ import { defaultVoiceSettings, voiceSettings } from '../shared/voice-settings.ts
 import type { VoiceSettings } from '../shared/voice-settings.ts';
 import { schema } from './db/index.ts';
 import type { Database } from './db/index.ts';
+
+const updateSettings = z.object({ skippedVersions: z.array(z.string()) });
 
 export function openAppSettings(db: Database, directory: string) {
   const { appSettings } = schema;
@@ -46,6 +48,10 @@ export function openAppSettings(db: Database, directory: string) {
   const agent = entry<AgentSettings>('agent', agentSettings, defaultAgentSettings);
   const notifications = entry('notifications', notificationSettings, defaultNotificationSettings);
 
+  const updates = entry('updates', updateSettings, {
+    skippedVersions: [],
+  });
+
   const voice = entry(
     'voice',
     voiceSettings.extend({
@@ -64,5 +70,13 @@ export function openAppSettings(db: Database, directory: string) {
     agentState: () => ({ ...agent.read(), defaultSystemPrompt, agentDir }),
     saveAgent: (input: Partial<AgentSettings>) => agent.save(input),
     openAgentDir: () => shell.openPath(agentDir),
+    skippedVersions: () => updates.read().skippedVersions,
+    skipVersion(this: void, version: string) {
+      const { skippedVersions } = updates.read();
+
+      if (!skippedVersions.includes(version)) {
+        updates.save({ skippedVersions: [...skippedVersions, version] });
+      }
+    },
   };
 }

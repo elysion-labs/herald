@@ -101,6 +101,7 @@ import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import { TodoPanel, TodoToggle } from './todo-panel.tsx';
+import { VersionInfo } from './version-info.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -1228,11 +1229,13 @@ function WorkspaceRoot() {
   );
 
   return (
-    <WorkspaceContext value={active}>
-      <ReminderProvider key={active.id}>
-        <WorkspaceShell switcher={switcher} />
-      </ReminderProvider>
-    </WorkspaceContext>
+    <VersionInfo>
+      <WorkspaceContext value={active}>
+        <ReminderProvider key={active.id}>
+          <WorkspaceShell switcher={switcher} />
+        </ReminderProvider>
+      </WorkspaceContext>
+    </VersionInfo>
   );
 }
 

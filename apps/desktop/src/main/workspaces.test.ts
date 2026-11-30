@@ -127,6 +127,7 @@ function setup() {
     browser as unknown as Parameters<typeof createRouter>[1],
     {} as Parameters<typeof createRouter>[2],
     createVoiceModels(directory),
+    { startup: vi.fn(), check: vi.fn(), skip: registry.settings.skipVersion },
   );
 
   const rpc = createRouterClient(router);
@@ -336,6 +337,7 @@ describe('工作区', () => {
         browser as unknown as Parameters<typeof createRouter>[1],
         {} as Parameters<typeof createRouter>[2],
         createVoiceModels(directory),
+        { startup: vi.fn(), check: vi.fn(), skip: registry.settings.skipVersion },
       );
 
       const rpc = createRouterClient(router);
@@ -352,6 +354,32 @@ describe('工作区', () => {
 
       try {
         expect(reopened.settings.notifications()).toEqual({ sound: 'all' });
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('重开应用后仍记得每个跳过的版本', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'herald-updates-'));
+
+    try {
+      const registry = openWorkspaces(directory);
+
+      try {
+        registry.settings.skipVersion('0.1.0-beta.1');
+        registry.settings.skipVersion('0.1.0-beta.2');
+        registry.settings.skipVersion('0.1.0-beta.1');
+      } finally {
+        registry.dispose();
+      }
+
+      const reopened = openWorkspaces(directory);
+
+      try {
+        expect(reopened.settings.skippedVersions()).toEqual(['0.1.0-beta.1', '0.1.0-beta.2']);
       } finally {
         reopened.dispose();
       }

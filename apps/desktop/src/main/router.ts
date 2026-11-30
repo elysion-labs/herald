@@ -10,7 +10,9 @@ import {
 } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
+import { shell } from 'electron';
 import type { BrowserWindow } from 'electron';
+import { valid } from 'semver';
 import { z } from 'zod';
 
 import { agentSettings } from '../shared/agent-settings.ts';
@@ -29,6 +31,7 @@ import { voiceChunkSize, voiceSettings } from '../shared/voice-settings.ts';
 import { exportAssistantSettings, readAssistantSettingsImport } from './assistant-settings-file.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import type { createUpdateChecker } from './update-checker.ts';
 import { createVoiceCapture } from './voice-capture.ts';
 import type { createVoiceModels } from './voice-models.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
@@ -111,6 +114,7 @@ export function createRouter(
   browsers: ReturnType<typeof createWorkspaceBrowsers>,
   window: BrowserWindow,
   voiceModels: ReturnType<typeof createVoiceModels>,
+  updates: ReturnType<typeof createUpdateChecker>,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
@@ -402,6 +406,28 @@ export function createRouter(
         .input(agentSettings.partial())
         .handler(({ input }) => settings.saveAgent(input)),
       openAgentDir: os.handler(() => settings.openAgentDir()),
+    },
+    app: {
+      openExternal: os.input(z.httpUrl()).handler(({ input }) => shell.openExternal(input)),
+    },
+    updates: {
+      startup: os.handler(() => updates.startup()),
+      check: os.handler(() => updates.check()),
+      skip: os
+        .input(
+          z.string().transform((input, context) => {
+            const version = valid(input);
+
+            if (!version) {
+              context.addIssue({ code: 'custom', message: '无效的版本号' });
+
+              return z.NEVER;
+            }
+
+            return version;
+          }),
+        )
+        .handler(({ input }) => updates.skip(input)),
     },
     models: {
       state: os.handler(() => models.state()),
