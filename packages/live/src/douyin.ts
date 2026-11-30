@@ -7,8 +7,10 @@ import type {
   LiveChatOptions,
   LivePlatformAdapter,
   LiveViewer,
+  ProfileTab,
   RoomProfile,
   RoomProfileOptions,
+  ViewerProfile,
 } from './index.ts';
 import { field, getJson, parseRoomId, userAgent } from './shared.ts';
 
@@ -76,9 +78,113 @@ async function fetchRoomProfile(
   };
 }
 
+/** 开启隐私保护的观众在弹幕里只有占位 ID，不能当作身份。 */
+function viewerUid(id: string | undefined) {
+  return id && !/^1+$/.test(id) ? id : null;
+}
+
+/** 非负整数计数；0 等级在抖音表示未展示，另行处理。 */
+function count(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** 分享页接口提供作品数、获赞数和喜欢列表是否公开；失败时不影响主资料。 */
+async function fetchShareInfo(secUid: string, signal?: AbortSignal) {
+  try {
+    const response = await fetch(
+      `https://www.iesdouyin.com/web/api/v2/user/info/?sec_uid=${encodeURIComponent(secUid)}`,
+      { headers: { 'user-agent': userAgent }, signal },
+    );
+
+    const body = (await response.json()) as { user_info?: Record<string, unknown> };
+
+    return body.user_info ?? {};
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+
+    return {};
+  }
+}
+
+function douyinTabs(homepage: string, likesPublic: boolean): ProfileTab[] {
+  return [
+    {
+      label: '作品',
+      url: `${homepage}?showTab=post`,
+      note: '公开发布的视频和图文，含合集、短剧子分区',
+    },
+    { label: '推荐', url: `${homepage}?showTab=recommend`, note: 'TA 转发推荐的内容' },
+    {
+      label: '喜欢',
+      url: `${homepage}?showTab=like`,
+      note: likesPublic ? '公开时可见' : '可能已设为私密',
+    },
+  ];
+}
+
+/** 直播接口的 UID 资料与分享页数据合并为主页资料。 */
+function douyinProfile(
+  user: Record<string, unknown>,
+  share: Record<string, unknown>,
+  secUid: string,
+): ViewerProfile {
+  const follow = (user.follow_info ?? {}) as Record<string, unknown>;
+  const grade = (user.pay_grade ?? {}) as Record<string, unknown>;
+  const likes = field(share.total_favorited);
+  const homepage = `https://www.douyin.com/user/${encodeURIComponent(secUid)}`;
+
+  return {
+    name: field(user.nickname),
+    sign: field(user.signature)?.slice(0, 200) ?? null,
+    level: count(grade.level) === 0 ? null : count(grade.level),
+    followers: count(follow.follower_count) ?? count(share.mplatform_followers_count),
+    likes: likes && /^\d+$/.test(likes) ? Number(likes) : null,
+    posts: count(share.aweme_count),
+    official:
+      field(user.verified_reason) ??
+      field(share.custom_verify) ??
+      field(share.enterprise_verify_reason),
+    handle: field(user.display_id) ?? field(share.unique_id),
+    homepage,
+    tabs: douyinTabs(homepage, share.show_favorite_list !== false),
+  };
+}
+
+/**
+ * 直播接口按弹幕里的 UID 查资料并给出 sec_uid；主页地址只接受 sec_uid，分区链接都基于它生成。
+ * 隐私保护的观众和查不到 sec_uid 的账号返回 null。
+ */
+async function fetchViewerProfile(
+  viewerId: string,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<ViewerProfile | null> {
+  const uid = viewerUid(viewerId.trim());
+
+  if (!uid || !/^\d+$/.test(uid)) {
+    return null;
+  }
+
+  const query = new URLSearchParams({ aid: '6383', target_uid: uid });
+
+  const { data: user } = await getJson(`${douyinOrigin}/webcast/user/?${query}`, {
+    headers: { 'user-agent': userAgent, referer: `${douyinOrigin}/` },
+    signal,
+  });
+
+  const secUid = field(user?.sec_uid);
+
+  if (!user || !secUid) {
+    return null;
+  }
+
+  return douyinProfile(user, await fetchShareInfo(secUid, signal), secUid);
+}
+
 function douyinViewer(user: DouyinUser): LiveViewer {
   return {
-    id: user.id ?? null,
+    id: viewerUid(user.id),
     name: user.name === '' ? null : user.name,
     badge: user.fansClub ?? null,
     guardLevel: null,
@@ -179,7 +285,7 @@ export const douyinAdapter: LivePlatformAdapter = {
     gift: true,
     superChat: false,
     guard: false,
-    viewerProfile: false,
+    viewerProfile: true,
     roomProfile: true,
     badgeLevel: true,
     payLevel: true,
@@ -187,4 +293,5 @@ export const douyinAdapter: LivePlatformAdapter = {
   },
   createChat,
   fetchRoomProfile,
+  fetchViewerProfile,
 };

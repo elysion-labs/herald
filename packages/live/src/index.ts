@@ -70,13 +70,30 @@ export interface RoomProfile {
   live: LiveStatus;
 }
 
+/** 观众主页上可以用浏览器打开的分区，例如动态、投稿、喜欢。 */
+export interface ProfileTab {
+  label: string;
+  url: string;
+  /** 分区内容的说明或可见性提示。 */
+  note?: string;
+}
+
 /** 观众的公开主页资料。 */
 export interface ViewerProfile {
   name: string | null;
   sign: string | null;
+  /** B 站账号等级 / 抖音财富等级。 */
   level: number | null;
   followers: number | null;
+  /** 获赞总数。 */
+  likes: number | null;
+  /** 公开作品数；平台接口不可靠时为 null。 */
+  posts: number | null;
   official: string | null;
+  /** 平台上可搜索的账号，例如抖音号。 */
+  handle: string | null;
+  homepage: string;
+  tabs: ProfileTab[];
 }
 
 export type ActivityDetail = LiveActivity extends infer Item

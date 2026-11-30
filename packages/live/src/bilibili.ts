@@ -85,13 +85,27 @@ async function fetchViewerProfile(
   const card = (body.data?.card ?? {}) as Record<string, unknown>;
   const level = (card.level_info ?? {}) as Record<string, unknown>;
   const official = (card.Official ?? {}) as Record<string, unknown>;
+  const likes = body.data?.like_num;
+  const homepage = `https://space.bilibili.com/${encodeURIComponent(viewerId)}`;
 
   return {
     name: field(card.name),
     sign: field(card.sign)?.slice(0, 200) ?? null,
     level: typeof level.current_level === 'number' ? level.current_level : null,
     followers: typeof card.fans === 'number' ? card.fans : null,
+    likes: typeof likes === 'number' ? likes : null,
+    // card 接口的 archive_count 与空间页的投稿数对不上，交给浏览器查看投稿分区。
+    posts: null,
     official: field(official.title),
+    handle: null,
+    homepage,
+    tabs: [
+      { label: '动态', url: `${homepage}/dynamic`, note: '图文、转发和近况' },
+      { label: '投稿', url: `${homepage}/upload`, note: '视频、图文和音频投稿' },
+      { label: '合集和系列', url: `${homepage}/lists` },
+      { label: '收藏', url: `${homepage}/favlist`, note: '公开时可见' },
+      { label: '追番追剧', url: `${homepage}/bangumi`, note: '公开时可见' },
+    ],
   };
 }
 
