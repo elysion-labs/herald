@@ -73,7 +73,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 
 import { attachmentPattern } from '../shared/attachments.ts';
-import { LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
+import { liveActionKey, LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
 import type { Conversation } from './assistant-mode.tsx';
 import { AssistantSettingsChangeCard } from './assistant-settings-change-card.tsx';
 import { BrowserPane } from './browser-pane.tsx';
@@ -1227,8 +1227,20 @@ function WorkspaceDesktop({ switcher }: { switcher: React.ReactNode }) {
   const { data } = useConversations();
   const assistant = data?.find(item => item.mode === 'assistant');
 
+  const liveVisible = useLocation({
+    select: location => desktopTab(location.pathname) === '/live',
+  });
+
+  const ending = useIsMutating({ mutationKey: [...liveActionKey(id), 'end'] }) > 0;
+
   return (
-    <VoiceCaptureProvider workspaceId={id} id={assistant?.id}>
+    <VoiceCaptureProvider
+      workspaceId={id}
+      id={assistant?.id}
+      liveStartedAt={assistant?.liveStartedAt ?? null}
+      visible={liveVisible}
+      ending={ending}
+    >
       <WorkspaceShell switcher={switcher} />
     </VoiceCaptureProvider>
   );

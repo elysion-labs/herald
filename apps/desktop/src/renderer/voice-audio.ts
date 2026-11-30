@@ -1,13 +1,33 @@
 import { voiceChunkSize, voiceSampleRate } from '../shared/voice-settings.ts';
 import workletUrl from './voice-worklet.js?url&no-inline';
 
-export async function openVoiceAudio(deviceId: string, signal: AbortSignal) {
-  const stream = await navigator.mediaDevices.getUserMedia({
+function getMicrophone(deviceId: string) {
+  return navigator.mediaDevices.getUserMedia({
     audio: {
       ...(deviceId === 'default' ? {} : { deviceId: { exact: deviceId } }),
       channelCount: 1,
     },
     video: false,
+  });
+}
+
+export async function openVoiceAudio(deviceId: string, signal: AbortSignal) {
+  let usingDefault = false;
+
+  const stream = await getMicrophone(deviceId).catch((error: unknown) => {
+    signal.throwIfAborted();
+
+    if (
+      deviceId === 'default' ||
+      !(error instanceof DOMException) ||
+      !['NotFoundError', 'OverconstrainedError'].includes(error.name)
+    ) {
+      throw error;
+    }
+
+    usingDefault = true;
+
+    return getMicrophone('default');
   });
 
   let context: AudioContext | undefined;
@@ -39,10 +59,16 @@ export async function openVoiceAudio(deviceId: string, signal: AbortSignal) {
 
     return {
       close,
+      usingDefault,
       async listen(onAudio: (pcm: string) => void, onEnded: () => void) {
-        stream
-          .getAudioTracks()
-          .forEach(track => track.addEventListener('ended', onEnded, { signal }));
+        for (const track of stream.getAudioTracks()) {
+          if (track.readyState === 'ended') {
+            throw new DOMException('麦克风已断开', 'NotFoundError');
+          }
+
+          track.addEventListener('ended', onEnded, { signal });
+        }
+
         worklet.addEventListener('processorerror', onEnded, { signal });
 
         worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {

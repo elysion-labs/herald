@@ -167,6 +167,7 @@ async function start() {
         sandbox: true,
         contextIsolation: true,
         webviewTag: true,
+        autoplayPolicy: 'no-user-gesture-required',
         backgroundThrottling: false,
       },
     });

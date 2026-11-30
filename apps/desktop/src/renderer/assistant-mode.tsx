@@ -16,14 +16,16 @@ import { conversationsKey, useWorkspace, workspaceKey } from './workspace-contex
 
 export type Conversation = Awaited<ReturnType<typeof rpc.conversations.list>>[number];
 
+export const liveActionKey = (workspaceId: string) => [...workspaceKey(workspaceId), 'live'];
+
 function useLiveAction(action: 'start' | 'end') {
   const { id: workspaceId } = useWorkspace();
   const client = useQueryClient();
-  const mutationKey = [...workspaceKey(workspaceId), 'live'];
+  const mutationKey = liveActionKey(workspaceId);
   const busy = useIsMutating({ mutationKey }) > 0;
 
   const mutation = useMutation({
-    mutationKey,
+    mutationKey: [...mutationKey, action],
     async mutationFn() {
       await rpc.live[action]({ workspaceId });
     },
