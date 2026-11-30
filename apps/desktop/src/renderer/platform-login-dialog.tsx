@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import { accountPartition, platformLabels, platformLogin } from '../shared/platforms.ts';
+import { platformLabels, platformLogin, workspacePartition } from '../shared/platforms.ts';
 import { dialogOrigin } from './dialog-origin.ts';
 
 export function PlatformLoginDialog({
@@ -70,7 +70,7 @@ export function PlatformLoginDialog({
           <DialogDescription>
             {confirmed
               ? '请在官方页面完成登录，完成后可以关闭此窗口。'
-              : 'Herald 将打开平台的官方登录页。登录后，Herald 会在本机读取和保存该平台的 Cookie，用于连接直播间弹幕和查询观众主页等功能。'}
+              : 'Herald 将打开平台的官方登录页。登录后，Herald 会在本机读取和保存该平台的 Cookie，用于连接直播间弹幕和查询观众主页等功能。内置浏览器和助手的网页浏览也会使用这个登录状态。'}
           </DialogDescription>
         </DialogHeader>
         {confirmed ? (
@@ -143,7 +143,7 @@ function PlatformLoginView({
         ref: view,
         className: 'login-webview',
         src: platformLogin[platform].url,
-        partition: accountPartition(workspaceId, platform),
+        partition: workspacePartition(workspaceId),
       })}
       {status !== 'ready' && (
         <div className="bg-popover text-muted-foreground absolute inset-0 grid place-content-center justify-items-center gap-2 text-sm">

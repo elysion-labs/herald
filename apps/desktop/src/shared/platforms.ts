@@ -2,9 +2,8 @@ import type { LivePlatform } from '@herald/live';
 
 export const platforms = ['bilibili', 'douyin'] as const satisfies readonly LivePlatform[];
 
-// 每个工作区的每个平台都有独立登录分区，退出时可以清空整个分区。
-export function accountPartition(workspaceId: string, platform: LivePlatform) {
-  return `persist:herald-account-${workspaceId}-${platform}`;
+export function workspacePartition(workspaceId: string) {
+  return `persist:herald-workspace-${workspaceId}`;
 }
 
 export const liveOrigins: Record<LivePlatform, string> = {

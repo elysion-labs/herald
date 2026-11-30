@@ -130,7 +130,7 @@ function RoomForm({
   const website = useMutation({
     mutationFn: async (url: string) => {
       await navigate({ to: '/' });
-      await rpc.browser.openTab(url);
+      await rpc.browser.openTab({ workspaceId, url });
     },
   });
 

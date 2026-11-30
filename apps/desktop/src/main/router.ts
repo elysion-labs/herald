@@ -20,9 +20,10 @@ import {
 } from '../shared/model-settings.ts';
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
-import type { createWorkspaceBrowser } from './browser.ts';
-import { clearPlatformAccount, getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import type { createWorkspaceBrowsers } from './browser.ts';
+import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
+import { clearPlatformAccount } from './workspace-session.ts';
 import type { openWorkspace } from './workspace.ts';
 import type { openWorkspaces } from './workspaces.ts';
 
@@ -95,13 +96,13 @@ function changeBinding(workspace: Workspace, platform: LivePlatform, room: strin
 
 export function createRouter(
   workspaces: ReturnType<typeof openWorkspaces>,
-  browser: ReturnType<typeof createWorkspaceBrowser>,
+  browsers: ReturnType<typeof createWorkspaceBrowsers>,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
 
   function attach(id: string) {
-    const service = createWorkspaceAssistant(get(id), browser);
+    const service = createWorkspaceAssistant(get(id), () => browsers.get(id));
     assistants.set(id, service);
 
     return service;
@@ -117,7 +118,15 @@ export function createRouter(
     attach(id);
   }
 
+  function browser(id: string) {
+    get(id);
+
+    return browsers.get(id);
+  }
+
   function dispose() {
+    browsers.dispose();
+
     for (const { assistant } of assistants.values()) {
       assistant.dispose();
     }
@@ -142,9 +151,11 @@ export function createRouter(
           throw new ORPCError('CONFLICT', { message: '工作区正在下播复盘，请稍后再删除' });
         }
 
-        const rows = await workspaces.remove(id);
-        assistants.get(id)?.assistant.dispose();
-        assistants.delete(id);
+        const rows = await workspaces.remove(id, () => {
+          browsers.remove(id);
+          assistants.get(id)?.assistant.dispose();
+          assistants.delete(id);
+        });
 
         for (const row of rows) {
           service(row.id);
@@ -170,6 +181,7 @@ export function createRouter(
       }),
       signOut: os.input(roomInput).handler(async ({ input: { workspaceId, platform } }) => {
         get(workspaceId);
+        browsers.closePlatform(workspaceId, platform);
         await clearPlatformAccount(workspaceId, platform);
         get(workspaceId).rooms.connect(platform);
       }),
@@ -336,7 +348,7 @@ export function createRouter(
           const emitter = new EventEmitter();
           const updates = on(emitter, 'reply', { signal });
           const publish = (update: Update) => emitter.emit('reply', update);
-          void withBrowserTools(browser, tools =>
+          void withBrowserTools(browser(input.workspaceId), tools =>
             workspace.send(input.id, input, tools, turns => publish({ turns })),
           ).then(
             () => publish({ done: true }),
@@ -366,10 +378,12 @@ export function createRouter(
     },
     browser: {
       navigate: os
-        .input(z.object({ url: z.string().max(4096), tabId: z.uuid().optional() }))
+        .input(workspaceInput.extend({ url: z.string().max(4096), tabId: z.uuid().optional() }))
         .handler(async ({ input }) => {
+          const workspaceBrowser = browser(input.workspaceId);
+
           try {
-            await browser.navigate(input.url, input.tabId);
+            await workspaceBrowser.navigate(input.url, input.tabId);
           } catch (error) {
             if (error instanceof TypeError) {
               throw new ORPCError('BAD_REQUEST', { message: error.message, cause: error });
@@ -382,29 +396,36 @@ export function createRouter(
           }
         }),
       openTab: os
-        .input(z.string().max(4096).optional())
-        .handler(({ input }) => browser.openTab(input)),
-      selectTab: os.input(z.uuid()).handler(({ input }) => browser.select(input)),
-      watch: os.handler(({ signal }) => browser.watch(signal)),
+        .input(workspaceInput.extend({ url: z.string().max(4096).optional() }))
+        .handler(({ input }) => browser(input.workspaceId).openTab(input.url)),
+      selectTab: os
+        .input(workspaceInput.extend({ tabId: z.uuid() }))
+        .handler(({ input }) => browser(input.workspaceId).select(input.tabId)),
+      watch: os.input(workspaceInput).handler(({ input, signal }) => {
+        get(input.workspaceId);
+
+        return browsers.activate(input.workspaceId).watch(signal);
+      }),
       setBounds: os
         .input(
-          z
-            .object({
-              frame: z.object({
-                x: coordinate,
-                y: coordinate,
-                width: dimension,
-                height: dimension,
-              }),
-              pictureInPicture: z.boolean(),
-            })
-            .nullable(),
+          workspaceInput.extend({
+            frame: z
+              .object({ x: coordinate, y: coordinate, width: dimension, height: dimension })
+              .nullable(),
+            pictureInPicture: z.boolean(),
+          }),
         )
-        .handler(({ input }) => browser.setBounds(input?.frame, input?.pictureInPicture ?? false)),
-      back: os.handler(() => browser.back()),
-      forward: os.handler(() => browser.forward()),
-      reload: os.handler(() => browser.reload()),
-      close: os.input(z.uuid().optional()).handler(({ input }) => browser.close(input)),
+        .handler(({ input }) =>
+          browsers.setBounds(input.workspaceId, input.frame ?? undefined, input.pictureInPicture),
+        ),
+      back: os.input(workspaceInput).handler(({ input }) => browser(input.workspaceId).back()),
+      forward: os
+        .input(workspaceInput)
+        .handler(({ input }) => browser(input.workspaceId).forward()),
+      reload: os.input(workspaceInput).handler(({ input }) => browser(input.workspaceId).reload()),
+      close: os
+        .input(workspaceInput.extend({ tabId: z.uuid().optional() }))
+        .handler(({ input }) => browser(input.workspaceId).close(input.tabId)),
     },
   };
 

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,9 +11,11 @@ import type { LivePlatform } from '@herald/live';
 import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { accountPartition } from '../shared/platforms.ts';
+import { platformLogin, workspacePartition } from '../shared/platforms.ts';
+import { attachLoginPortals } from './login.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
+import { clearPlatformAccount, workspaceSession } from './workspace-session.ts';
 import { openWorkspaces } from './workspaces.ts';
 
 const { fromPartition } = vi.hoisted(() => ({
@@ -27,15 +30,72 @@ vi.mock('electron', () => ({
   webContents: { getAllWebContents: () => [] },
 }));
 
-function accountSession(id?: string) {
-  const get = vi.fn(async () => (id ? [{ name: 'SESSDATA', value: id }] : []));
+function accountSession(bilibili?: string, douyin?: string, storagePath: string | null = null) {
+  let cookies = [
+    { name: 'SESSDATA', value: bilibili, domain: '.bilibili.com' },
+    { name: 'sessionid', value: douyin, domain: '.douyin.com' },
+    { name: 'guest', value: 'B 站 CDN', domain: 'i0.hdslb.com' },
+    { name: 'guest', value: '抖音分享', domain: '.iesdouyin.com' },
+    { name: 'other', value: '其他网站', domain: '.notbilibili.com' },
+  ].filter(cookie => cookie.value !== undefined);
 
   return {
-    cookies: { get, flushStore: vi.fn(async () => {}) },
-    clearData: vi.fn(async () => {
-      get.mockResolvedValue([]);
+    cookies: {
+      get: vi.fn(async ({ url }: { url?: string } = {}) => {
+        if (!url) {
+          return cookies;
+        }
+
+        const host = new URL(url).hostname;
+
+        return cookies.filter(({ domain }) => {
+          const suffix = domain.replace(/^\./, '');
+
+          return host === suffix || host.endsWith(`.${suffix}`);
+        });
+      }),
+      flushStore: vi.fn(async () => {}),
+    },
+    clearData: vi.fn(async (options?: { origins?: string[] }) => {
+      const registrable = (host: string) => host.split('.').slice(-2).join('.');
+      const targets = options?.origins?.map(url => registrable(new URL(url).hostname));
+      cookies = targets
+        ? cookies.filter(({ domain }) => !targets.includes(registrable(domain)))
+        : [];
     }),
-    fetch: vi.fn(async () => Response.json({ code: 0, data: { isLogin: true, uname: id } })),
+    clearStorageData: vi.fn(async (_options: { origin: string; storages: string[] }) => {}),
+    fetch: vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('bilibili.com')
+          ? { code: 0, data: { isLogin: true, uname: bilibili } }
+          : { message: 'success', data: { nickname: douyin } },
+      ),
+    ),
+    getStoragePath: () => storagePath,
+    setPermissionCheckHandler: vi.fn(),
+    setPermissionRequestHandler: vi.fn(),
+    on: vi.fn(),
+    webRequest: {
+      onBeforeRequest:
+        vi.fn<
+          (
+            filter: { urls: string[] },
+            listener: (
+              request: { url: string },
+              callback: (response: { cancel?: boolean }) => void,
+            ) => void,
+          ) => void
+        >(),
+    },
+  };
+}
+
+function browserManager() {
+  return {
+    get: () => ({ agent: () => ({ webContents: {}, release() {} }) }),
+    dispose: vi.fn(),
+    remove: vi.fn(),
+    closePlatform: vi.fn(),
   };
 }
 
@@ -43,16 +103,19 @@ function setup() {
   const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
   const registry = openWorkspaces(directory);
 
-  const browser = { agent: () => ({ webContents: {}, release() {} }) } as unknown as Parameters<
-    typeof createRouter
-  >[1];
+  const browser = browserManager();
 
-  const { router, dispose } = createRouter(registry, browser);
+  const { router, dispose } = createRouter(
+    registry,
+    browser as unknown as Parameters<typeof createRouter>[1],
+  );
+
   const rpc = createRouterClient(router);
 
   return {
     registry,
     rpc,
+    browser,
     close(this: void) {
       dispose();
       registry.dispose();
@@ -70,8 +133,13 @@ describe('工作区', () => {
 
     try {
       const registry = openWorkspaces(directory);
-      const browser = {} as Parameters<typeof createRouter>[1];
-      const { router, dispose } = createRouter(registry, browser);
+      const browser = browserManager();
+
+      const { router, dispose } = createRouter(
+        registry,
+        browser as unknown as Parameters<typeof createRouter>[1],
+      );
+
       const rpc = createRouterClient(router);
 
       try {
@@ -112,10 +180,7 @@ describe('工作区', () => {
         expect(reopened.list()).toEqual([workspace]);
         expect(existsSync(path)).toBe(true);
         await vi.waitFor(() => expect(existsSync(orphan)).toBe(false));
-        expect(fromPartition.mock.calls.flat()).toEqual([
-          accountPartition(orphanId, 'bilibili'),
-          accountPartition(orphanId, 'douyin'),
-        ]);
+        expect(fromPartition.mock.calls.flat()).toEqual([workspacePartition(orphanId)]);
       } finally {
         reopened.dispose();
       }
@@ -124,53 +189,107 @@ describe('工作区', () => {
     }
   });
 
-  it('按工作区和平台读取账号，退出或删除时只清理对应分区', async () => {
-    const { rpc, close } = setup();
+  it('登录页和账号共用工作区分区，退出 B 站只清理 B 站及其相关域名', async () => {
+    const { rpc, browser, close } = setup();
 
     try {
       const [a] = await rpc.workspaces.list();
       const b = await rpc.workspaces.create({ name: '工作区 B' });
-      const aBilibili = accountSession('账号 A');
-      const aDouyin = accountSession('抖音 A');
-      const bBilibili = accountSession('账号 B');
+      const sessionA = accountSession('账号 A', '抖音 A');
+      const sessionB = accountSession('账号 B');
 
       const sessions = new Map([
-        [accountPartition(a.id, 'bilibili'), aBilibili],
-        [accountPartition(a.id, 'douyin'), aDouyin],
-        [accountPartition(b.id, 'bilibili'), bBilibili],
+        [workspacePartition(a.id), sessionA],
+        [workspacePartition(b.id), sessionB],
       ]);
 
       fromPartition.mockImplementation(partition => sessions.get(partition) ?? accountSession());
+
+      const contents = new EventEmitter();
+      attachLoginPortals(contents as unknown as Electron.WebContents, () => [a, b]);
+
+      for (const portal of Object.values(platformLogin)) {
+        const event = { preventDefault: vi.fn() };
+        const preferences: Electron.WebPreferences = {};
+        contents.emit('will-attach-webview', event, preferences, {
+          src: portal.url,
+          partition: workspacePartition(a.id),
+        });
+        expect(event.preventDefault).not.toHaveBeenCalled();
+        expect(preferences.session).toBe(sessionA);
+      }
+
       const inputA = { workspaceId: a.id, platform: 'bilibili' } as const;
+      const inputDouyin = { workspaceId: a.id, platform: 'douyin' } as const;
       const inputB = { ...inputA, workspaceId: b.id };
 
       await expect(rpc.platforms.account(inputA)).resolves.toMatchObject({
         status: 'signed-in',
         name: '账号 A',
       });
+      await expect(rpc.platforms.account(inputDouyin)).resolves.toMatchObject({
+        status: 'signed-in',
+        name: '抖音 A',
+      });
       await expect(rpc.platforms.account(inputB)).resolves.toMatchObject({
         status: 'signed-in',
         name: '账号 B',
       });
       await expect(readLiveCookies(a.id, 'bilibili')).resolves.toBe('SESSDATA=账号 A');
-      await expect(readLiveCookies(b.id, 'bilibili')).resolves.toBe('SESSDATA=账号 B');
-      await expect(readLiveCookies(a.id, 'douyin')).resolves.toBe('SESSDATA=抖音 A');
+      await expect(readLiveCookies(a.id, 'douyin')).resolves.toBe('sessionid=抖音 A');
+      expect(sessionA.setPermissionCheckHandler).toHaveBeenCalledOnce();
+      expect(sessionA.on).toHaveBeenCalledExactlyOnceWith('will-download', expect.any(Function));
 
       await rpc.platforms.signOut(inputA);
+      expect(browser.closePlatform).toHaveBeenCalledWith(a.id, 'bilibili');
       await expect(rpc.platforms.account(inputA)).resolves.toEqual({ status: 'signed-out' });
       await expect(readLiveCookies(a.id, 'bilibili')).resolves.toBeNull();
-      expect(aBilibili.cookies.flushStore).toHaveBeenCalledOnce();
-      expect(aDouyin.clearData).not.toHaveBeenCalled();
+      await expect(readLiveCookies(a.id, 'douyin')).resolves.toBe('sessionid=抖音 A');
+      expect((await sessionA.cookies.get()).map(cookie => cookie.domain)).toEqual([
+        '.douyin.com',
+        '.iesdouyin.com',
+        '.notbilibili.com',
+      ]);
+      const clearedOrigins = sessionA.clearData.mock.calls[0][0]?.origins;
+      expect(clearedOrigins).toContain('https://i0.hdslb.com');
+      expect(clearedOrigins).not.toContain('https://notbilibili.com');
+      expect(clearedOrigins).not.toContain('https://douyin.com');
 
       await rpc.workspaces.remove({ workspaceId: a.id });
-      expect(aBilibili.clearData).toHaveBeenCalledTimes(2);
-      expect(aDouyin.clearData).toHaveBeenCalledOnce();
-      expect(aDouyin.cookies.flushStore).toHaveBeenCalledOnce();
-      expect(bBilibili.clearData).not.toHaveBeenCalled();
+      expect(browser.remove).toHaveBeenCalledWith(a.id);
+      expect(sessionA.clearData).toHaveBeenLastCalledWith();
+      expect(sessionA.cookies.flushStore).toHaveBeenCalledTimes(2);
+      expect(sessionB.clearData).not.toHaveBeenCalled();
       await expect(rpc.platforms.account(inputA)).rejects.toMatchObject({ code: 'NOT_FOUND' });
       await expect(readLiveCookies(b.id, 'bilibili')).resolves.toBe('SESSDATA=账号 B');
     } finally {
       close();
+    }
+  });
+
+  it('清理重启前访问过且没有 Cookie 的抖音子域站点存储', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'herald-platform-origins-'));
+    const id = randomUUID();
+    const origin = 'https://login.iesdouyin.com:8443';
+
+    try {
+      const before = accountSession(undefined, undefined, directory);
+      fromPartition.mockReturnValue(before);
+      workspaceSession(id);
+      const [, observe] = before.webRequest.onBeforeRequest.mock.calls[0];
+      const respond = vi.fn();
+      observe({ url: `${origin}/signin` }, respond);
+      observe({ url: 'https://bilibili.com.example/settings' }, respond);
+
+      const after = accountSession(undefined, undefined, directory);
+      fromPartition.mockReturnValue(after);
+      await clearPlatformAccount(id, 'douyin');
+      const origins = after.clearData.mock.calls[0][0]?.origins;
+      expect(origins).toContain(origin);
+      expect(origins).not.toContain('https://bilibili.com.example');
+      expect(after.clearStorageData).toHaveBeenCalledWith({ origin, storages: ['cachestorage'] });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
   });
 

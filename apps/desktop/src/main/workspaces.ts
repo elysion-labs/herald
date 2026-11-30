@@ -8,11 +8,10 @@ import { defaultAssistantSettings } from '@herald/live-assistant/settings';
 import { ORPCError } from '@orpc/server';
 import { asc, eq } from 'drizzle-orm';
 
-import { platforms } from '../shared/platforms.ts';
 import { openAppSettings } from './app-settings.ts';
 import { openDatabase, schema } from './db/index.ts';
 import { openModelSettings } from './model-settings.ts';
-import { clearPlatformAccount } from './platform-accounts.ts';
+import { clearWorkspaceSession } from './workspace-session.ts';
 import { openWorkspace } from './workspace.ts';
 
 const removedDirectory = /^([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\.removed$/i;
@@ -26,18 +25,9 @@ function cleanupDirectory(path: string) {
 }
 
 async function cleanupWorkspace(id: string, path: string) {
-  // 保留 .removed 目录作为重试标记，直到两个平台都清理完成。
+  // 清空工作区分区后才删除 .removed 标记，失败会在下次启动时重试。
   try {
-    const results = await Promise.allSettled(
-      platforms.map(platform => clearPlatformAccount(id, platform)),
-    );
-
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        throw result.reason;
-      }
-    }
-
+    await clearWorkspaceSession(id);
     cleanupDirectory(path);
   } catch (error) {
     console.warn('工作区账号清理失败，下次启动会重试', id, error);
@@ -167,7 +157,7 @@ export function openWorkspaces(directory: string) {
         .returning(identity)
         .get();
     },
-    async remove(id: string) {
+    async remove(id: string, onRemoved?: () => void) {
       const instance = get(id);
 
       if (instance.isBusy()) {
@@ -196,7 +186,11 @@ export function openWorkspaces(directory: string) {
         create('默认工作区');
       }
 
-      await cleanupWorkspace(id, removedPath);
+      try {
+        onRemoved?.();
+      } finally {
+        await cleanupWorkspace(id, removedPath);
+      }
 
       return list();
     },

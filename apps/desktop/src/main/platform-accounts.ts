@@ -1,44 +1,9 @@
 import type { LivePlatform } from '@herald/live';
-import { session, webContents } from 'electron';
 import type { Session } from 'electron';
 import { z } from 'zod';
 
-import { accountPartition, liveOrigins } from '../shared/platforms.ts';
-
-const clearing = new Map<string, Promise<void>>();
-
-export function isClearingAccount(workspaceId: string, platform: LivePlatform) {
-  return clearing.has(accountPartition(workspaceId, platform));
-}
-
-export function clearPlatformAccount(workspaceId: string, platform: LivePlatform) {
-  const partition = accountPartition(workspaceId, platform);
-  const pending = clearing.get(partition);
-
-  if (pending) {
-    return pending;
-  }
-
-  const clear = Promise.resolve()
-    .then(async () => {
-      const browser = session.fromPartition(partition);
-
-      // 先关掉官方登录页，避免页面在清理过程中重新写入登录态。
-      for (const guest of webContents.getAllWebContents()) {
-        if (guest.getType() === 'webview' && guest.session === browser) {
-          guest.close();
-        }
-      }
-
-      await browser.clearData();
-      await browser.cookies.flushStore();
-    })
-    .finally(() => clearing.delete(partition));
-
-  clearing.set(partition, clear);
-
-  return clear;
-}
+import { liveOrigins } from '../shared/platforms.ts';
+import { accountCleanup, workspaceSession } from './workspace-session.ts';
 
 const biliNav = z.object({
   code: z.number(),
@@ -107,8 +72,7 @@ export async function getPlatformAccount(
 ): Promise<Account> {
   const timeout = AbortSignal.timeout(8000);
   const cancel = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const partition = accountPartition(workspaceId, platform);
-  const browser = session.fromPartition(partition);
+  const browser = workspaceSession(workspaceId);
 
   const url =
     platform === 'bilibili'
@@ -116,7 +80,7 @@ export async function getPlatformAccount(
       : 'https://www.douyin.com/passport/account/info/v2/?aid=6383';
 
   try {
-    await clearing.get(partition);
+    await accountCleanup(browser, platform);
     const cookie = await cookieHeader(browser, url, cancel);
 
     if (!cookie) {
@@ -149,9 +113,9 @@ export async function readLiveCookies(
   signal?: AbortSignal,
   url = liveOrigins[platform],
 ) {
-  const partition = accountPartition(workspaceId, platform);
-  await clearing.get(partition);
-  const cookie = await cookieHeader(session.fromPartition(partition), url, signal);
+  const browser = workspaceSession(workspaceId);
+  await accountCleanup(browser, platform);
+  const cookie = await cookieHeader(browser, url, signal);
 
   // B 站客户端会把非空 Cookie 当作已登录凭证，访客 Cookie 走匿名连接。
   if (platform === 'bilibili' && !/(?:^|;\s*)SESSDATA=[^;]+/.test(cookie ?? '')) {

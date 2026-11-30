@@ -1,16 +1,15 @@
 import { createBrowserAgentTools } from '@herald/browser-tool';
 import { createLiveAssistant } from '@herald/live-assistant';
 
-import type { createWorkspaceBrowser } from './browser.ts';
+import type { WorkspaceBrowser } from './browser.ts';
 import { createLiveSessions } from './live-sessions.ts';
 import type { openWorkspace } from './workspace.ts';
 
 type Workspace = ReturnType<typeof openWorkspace>;
-type Browser = ReturnType<typeof createWorkspaceBrowser>;
 type ReplyTurns = Parameters<Parameters<Workspace['remind']>[3]>[0];
 
 export async function withBrowserTools<T>(
-  browser: Browser,
+  browser: WorkspaceBrowser,
   run: (tools: ReturnType<typeof createBrowserAgentTools>) => Promise<T>,
 ) {
   // 每次运行持有独立的默认标签页，并行会话不会读写彼此打开的网页。
@@ -23,7 +22,7 @@ export async function withBrowserTools<T>(
   }
 }
 
-export function createWorkspaceAssistant(workspace: Workspace, browser: Browser) {
+export function createWorkspaceAssistant(workspace: Workspace, browser: () => WorkspaceBrowser) {
   const assistant = createLiveAssistant({
     activeConversation() {
       const current = workspace.assistantConversation();
@@ -33,7 +32,7 @@ export function createWorkspaceAssistant(workspace: Workspace, browser: Browser)
     platforms: workspace.rooms.boundPlatforms,
     isRunning: workspace.isRunning,
     remind: (id, trigger, publish: (turns: ReplyTurns) => void) =>
-      withBrowserTools(browser, tools => workspace.remind(id, trigger, tools, publish)),
+      withBrowserTools(browser(), tools => workspace.remind(id, trigger, tools, publish)),
     settings: workspace.getAssistantSettings,
     viewerFacts: (platform, viewerId) => workspace.memory.viewerFacts(platform, viewerId),
     roomConnected: () =>

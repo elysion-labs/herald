@@ -57,12 +57,16 @@ const electron = vi.hoisted(() => {
       return Promise.resolve(`text of ${this.url}`);
     }
 
+    enableDeviceEmulation() {}
+
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
   }
 
   class WebContentsView {
     webContents = new FakeContents();
     visible = false;
+
+    constructor(readonly options: { webPreferences: { session: unknown } }) {}
 
     setVisible(visible: boolean) {
       this.visible = visible;
@@ -81,18 +85,31 @@ const electron = vi.hoisted(() => {
     }
   }
 
-  const fakeSession = {
-    setPermissionCheckHandler() {},
-    setPermissionRequestHandler() {},
-    on() {},
-    off() {},
-  };
+  function fakeSession() {
+    return {
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      getStoragePath: () => null,
+      on: vi.fn(),
+      webRequest: { onBeforeRequest: vi.fn() },
+    };
+  }
+
+  const sessions = new Map<string, ReturnType<typeof fakeSession>>();
 
   return {
     loads,
+    sessions,
     module: {
       WebContentsView,
-      session: { fromPartition: () => fakeSession },
+      session: {
+        fromPartition(partition: string) {
+          const browser = sessions.get(partition) ?? fakeSession();
+          sessions.set(partition, browser);
+
+          return browser;
+        },
+      },
       screen: {},
       nativeImage: {},
     },
@@ -101,18 +118,28 @@ const electron = vi.hoisted(() => {
 
 vi.mock('electron', () => electron.module);
 
-const { createWorkspaceBrowser } = await import('./browser.ts');
+const { createWorkspaceBrowsers } = await import('./browser.ts');
 
-function setup() {
+function setupBrowsers() {
+  const views = new Set<InstanceType<typeof electron.module.WebContentsView>>();
+
   const window = {
-    contentView: { addChildView() {}, removeChildView() {} },
+    contentView: {
+      addChildView: (view: InstanceType<typeof electron.module.WebContentsView>) => views.add(view),
+      removeChildView: (view: InstanceType<typeof electron.module.WebContentsView>) =>
+        views.delete(view),
+    },
     on() {},
     isDestroyed: () => false,
     getContentSize: () => [800, 600],
     isFocused: () => false,
   };
 
-  return createWorkspaceBrowser(window as never);
+  return { browsers: createWorkspaceBrowsers(window as never), views };
+}
+
+function setup() {
+  return setupBrowsers().browsers.activate('workspace');
 }
 
 /** 让最早一个仍未完成的导航以给定结果结束。 */
@@ -134,6 +161,71 @@ async function settle(outcome: 'ok' | Error = 'ok') {
 
 afterEach(() => {
   electron.loads.length = 0;
+  electron.sessions.clear();
+});
+
+it('切换工作区只显示当前视图，隔离标签和助手工具，删除时释放原生视图', async () => {
+  const { browsers, views } = setupBrowsers();
+  const bounds = { x: 1, y: 1, width: 640, height: 360 };
+  const a = browsers.activate('a');
+  const openingA = a.openTab('https://www.bilibili.com/');
+  await settle();
+  const tabA = await openingA;
+  const [viewA] = views;
+  browsers.setBounds('a', bounds, false);
+  expect(viewA.visible).toBe(true);
+  expect(viewA.options.webPreferences.session).toBe(
+    electron.sessions.get('persist:herald-workspace-a'),
+  );
+
+  const b = browsers.activate('b');
+  const openingB = b.agent().webContents.open('https://www.douyin.com/');
+  await settle();
+  await openingB;
+  const [, viewB] = views;
+  browsers.setBounds('b', bounds, false);
+  browsers.setBounds('a', bounds, false);
+  expect(viewA.visible).toBe(false);
+  expect(viewB.visible).toBe(true);
+  expect(viewB.options.webPreferences.session).toBe(
+    electron.sessions.get('persist:herald-workspace-b'),
+  );
+  await expect(b.agent().webContents.snapshot(tabA)).rejects.toThrow('网页标签页不存在');
+
+  expect(browsers.activate('a')).toBe(a);
+  browsers.setBounds('a', bounds, false);
+  expect(a.agent().webContents.list().activeId).toBe(tabA);
+  expect(viewA.visible).toBe(true);
+  expect(viewB.visible).toBe(false);
+  const watch = a.watch();
+  await watch.next();
+  browsers.remove('a');
+  expect(viewA.webContents.closed).toBe(true);
+  expect(viewB.webContents.closed).toBe(false);
+  expect(views.has(viewA)).toBe(false);
+  await expect(watch.next()).resolves.toMatchObject({ done: true });
+  browsers.dispose();
+});
+
+it('退出平台时关闭本平台的浏览器标签，保留另一平台和其他网站', async () => {
+  const { browsers, views } = setupBrowsers();
+  const browser = browsers.activate('a');
+
+  for (const url of [
+    'https://www.bilibili.com/',
+    'https://www.douyin.com/',
+    'https://notbilibili.com/',
+  ]) {
+    const opening = browser.openTab(url);
+    await settle();
+    await opening;
+  }
+
+  const [bilibili, douyin, other] = views;
+  browsers.closePlatform('a', 'bilibili');
+  expect(bilibili.webContents.closed).toBe(true);
+  expect([...views]).toEqual([douyin, other]);
+  browsers.dispose();
 });
 
 describe('agent browser views', () => {
