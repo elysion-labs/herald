@@ -1075,7 +1075,11 @@ function useComposerPlacement(
         const bottom = Math.ceil(bounds.bottom - stage.getBoundingClientRect().top);
         stage.style.setProperty('--conversation-float-top', `${bottom + 12}px`);
       } else {
-        stage?.style.setProperty('--conversation-composer-clearance', clearance);
+        // 浏览器浮窗只避开输入框本身；字幕是临时的，算进去会让浮窗随字幕被顶高、拖不到下面。
+        stage?.style.setProperty(
+          '--conversation-composer-clearance',
+          `${Math.ceil(bounds.height) + 12}px`,
+        );
       }
     };
 
