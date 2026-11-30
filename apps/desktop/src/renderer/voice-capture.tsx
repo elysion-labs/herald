@@ -2,13 +2,15 @@ import { ORPCError } from '@orpc/client';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Mic, MicOff, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { InputGroupButton } from '@/components/ui/input-group';
 
 import type { VoiceResult } from '../shared/voice-settings.ts';
 import { rpc } from './rpc.ts';
 import { openVoiceAudio } from './voice-audio.ts';
+import { readVoiceIntent, saveVoiceIntent } from './voice-intent.ts';
 import { voiceModelQuery, voiceSettingsQuery } from './voice-settings.tsx';
 
 interface Capture {
@@ -51,21 +53,25 @@ function captureError(error: unknown) {
   return '无法收音，请检查麦克风后重试。';
 }
 
-function useVoiceCapture(workspaceId: string, id: string, deviceId = 'default') {
+function useVoiceCapture(workspaceId: string, id: string | undefined, deviceId = 'default') {
   const active = useRef<Capture>(undefined);
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [status, setStatus] = useState<VoiceResult>();
   const [sentence, setSentence] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    setPhase('idle');
+    setStatus(undefined);
+    setSentence('');
+    setError('');
+
+    return () => {
       const capture = active.current;
       active.current = undefined;
       cancel(capture);
-    },
-    [],
-  );
+    };
+  }, [workspaceId, id]);
 
   function publish(result: VoiceResult) {
     setStatus(previous =>
@@ -117,7 +123,7 @@ function useVoiceCapture(workspaceId: string, id: string, deviceId = 'default') 
   }
 
   async function start() {
-    if (active.current) {
+    if (!id || active.current) {
       return;
     }
 
@@ -134,7 +140,13 @@ function useVoiceCapture(workspaceId: string, id: string, deviceId = 'default') 
       capture.closeAudio = audio.close;
       const token = await rpc.voice.start({ workspaceId, id }, { signal });
       capture.token = token;
-      signal.throwIfAborted();
+
+      if (signal.aborted) {
+        cancel(capture);
+
+        return;
+      }
+
       await audio.listen(
         pcm => push(capture, token, pcm),
         () => fail(capture, '麦克风已断开，请检查输入音源。'),
@@ -151,7 +163,11 @@ function useVoiceCapture(workspaceId: string, id: string, deviceId = 'default') 
   async function stop() {
     const capture = active.current;
 
-    if (!capture?.token) {
+    if (!capture?.token || phase === 'starting') {
+      active.current = undefined;
+      cancel(capture);
+      setPhase('idle');
+
       return;
     }
 
@@ -183,6 +199,53 @@ function useVoiceCapture(workspaceId: string, id: string, deviceId = 'default') 
   return { error, status, sentence, phase, start, stop, dismiss: () => setSentence('') };
 }
 
+type VoiceCapture = ReturnType<typeof useVoiceCapture>;
+
+const VoiceCaptureContext = createContext<{
+  voice: VoiceCapture;
+  canStart: boolean;
+  needsModel: boolean;
+  intent: ReturnType<typeof readVoiceIntent>;
+  toggle: () => void;
+} | null>(null);
+
+export function VoiceCaptureProvider({
+  workspaceId,
+  id,
+  children,
+}: {
+  workspaceId: string;
+  id?: string;
+  children: ReactNode;
+}) {
+  const model = useQuery(voiceModelQuery);
+  const settings = useQuery(voiceSettingsQuery);
+  const voice = useVoiceCapture(workspaceId, id, settings.data?.deviceId);
+  const [intent, setIntent] = useState(() => readVoiceIntent(localStorage, workspaceId));
+  const available = model.data?.state === 'ready';
+  const canStart = Boolean(id && available && settings.data);
+
+  function toggle() {
+    const next = voice.phase === 'starting' || voice.phase === 'listening' ? 'off' : 'on';
+
+    if (voice.phase === 'stopping' || (next === 'on' && !canStart)) {
+      return;
+    }
+
+    saveVoiceIntent(localStorage, workspaceId, next);
+    setIntent(next);
+    void (next === 'off' ? voice.stop() : voice.start());
+  }
+
+  return (
+    <VoiceCaptureContext
+      value={{ voice, canStart, needsModel: model.isSuccess && !available, intent, toggle }}
+    >
+      {children}
+    </VoiceCaptureContext>
+  );
+}
+
 function VoiceCaption({ voice }: { voice: ReturnType<typeof useVoiceCapture> }) {
   const caption = voice.status?.speaking ? voice.status.preview || '正在识别…' : voice.sentence;
   const text = voice.error || caption;
@@ -211,43 +274,31 @@ function VoiceCaption({ voice }: { voice: ReturnType<typeof useVoiceCapture> }) 
   );
 }
 
-export function VoiceCaptureControl({
-  enabled,
-  ...target
-}: {
-  enabled: boolean;
-  workspaceId: string;
-  id: string;
-}) {
-  return enabled ? <ActiveVoiceControl {...target} /> : null;
-}
+export function VoiceCaptureControl({ enabled }: { enabled: boolean }) {
+  const capture = useContext(VoiceCaptureContext);
 
-function ActiveVoiceControl({ workspaceId, id }: { workspaceId: string; id: string }) {
-  const model = useQuery(voiceModelQuery);
-  const settings = useQuery(voiceSettingsQuery);
-  const voice = useVoiceCapture(workspaceId, id, settings.data?.deviceId);
-  const available = model.data?.state === 'ready';
-  const listening = voice.phase === 'listening';
-  const label = listening ? '停止收音' : '开始收音';
-  const Icon = listening ? MicOff : Mic;
-  const canToggle = listening || (voice.phase === 'idle' && available && Boolean(settings.data));
-  const needsModel = model.isSuccess && !available;
+  if (!enabled || !capture) {
+    return null;
+  }
+
+  const { voice, canStart, needsModel, toggle } = capture;
+  const active = voice.phase === 'starting' || voice.phase === 'listening';
+  const label = active ? '停止收音' : '开始收音';
+  const Icon = active ? MicOff : Mic;
 
   return (
     <>
       <VoiceCaption voice={voice} />
       <InputGroupButton
         type="button"
-        variant={listening ? 'default' : 'outline'}
+        variant={active ? 'default' : 'outline'}
         size="icon-xs"
         className="rounded-full"
         aria-label={label}
         title={label}
-        aria-pressed={listening}
-        disabled={!canToggle}
-        onClick={() => {
-          void (listening ? voice.stop() : voice.start());
-        }}
+        aria-pressed={active}
+        disabled={!active && (voice.phase !== 'idle' || !canStart)}
+        onClick={toggle}
       >
         <Icon aria-hidden="true" />
       </InputGroupButton>

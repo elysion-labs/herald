@@ -107,6 +107,7 @@ import { keepSubscribed } from './subscription.ts';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import { VersionInfo } from './version-info.tsx';
+import { VoiceCaptureProvider } from './voice-capture.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -1221,6 +1222,18 @@ function SettingsRoutePage() {
   return <SettingsPage section={section} openLogin={openLogin} />;
 }
 
+function WorkspaceDesktop({ switcher }: { switcher: React.ReactNode }) {
+  const { id } = useWorkspace();
+  const { data } = useConversations();
+  const assistant = data?.find(item => item.mode === 'assistant');
+
+  return (
+    <VoiceCaptureProvider workspaceId={id} id={assistant?.id}>
+      <WorkspaceShell switcher={switcher} />
+    </VoiceCaptureProvider>
+  );
+}
+
 function WorkspaceRoot() {
   const query = useQuery(workspaceListQuery);
   const [selected, setSelected] = useState(() => localStorage.getItem(activeWorkspaceKey));
@@ -1275,7 +1288,7 @@ function WorkspaceRoot() {
     <VersionInfo>
       <WorkspaceContext value={active}>
         <ReminderProvider key={active.id}>
-          <WorkspaceShell switcher={switcher} />
+          <WorkspaceDesktop switcher={switcher} />
         </ReminderProvider>
       </WorkspaceContext>
     </VersionInfo>
