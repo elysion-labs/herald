@@ -4,10 +4,9 @@ import type { MouseEvent } from 'react';
 import 'markstream-react/index.css';
 
 import { rpc } from './rpc.ts';
-import { useWorkspace } from './workspace-context.ts';
 
-/** 链接一律在工作台内置浏览器打开，避免 Electron 主窗口被导航走。 */
-function openLink(event: MouseEvent<HTMLDivElement>, workspaceId: string) {
+/** 链接一律用系统默认浏览器打开，避免 Electron 主窗口被导航走，也不占用直播用的内置浏览器。 */
+function openLink(event: MouseEvent<HTMLDivElement>) {
   if (!(event.target instanceof Element)) {
     return;
   }
@@ -21,15 +20,13 @@ function openLink(event: MouseEvent<HTMLDivElement>, workspaceId: string) {
   event.preventDefault();
 
   if (/^https?:$/.test(anchor.protocol)) {
-    void rpc.browser.openTab({ workspaceId, url: anchor.href });
+    void rpc.app.openExternal(anchor.href).catch(() => undefined);
   }
 }
 
 export function ChatMarkdown({ content, streaming }: { content: string; streaming: boolean }) {
-  const { id: workspaceId } = useWorkspace();
-
   return (
-    <div className="chat-markdown min-w-0" onClickCapture={event => openLink(event, workspaceId)}>
+    <div className="chat-markdown min-w-0" onClickCapture={openLink}>
       <MarkdownRender content={content} final={!streaming} isDark fade={false} />
     </div>
   );
