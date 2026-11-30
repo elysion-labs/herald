@@ -564,6 +564,20 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
     }
   }
 
+  function pendingRuleEnabled(trigger: ReminderTrigger, config: Config) {
+    if (trigger.kind === 'keyword') {
+      return config.keywords.enabled && config.keywords.words.includes(trigger.keyword);
+    }
+
+    if (trigger.kind === 'voice') {
+      return config.voice.autoThink;
+    }
+
+    const rule = trigger.kind === 'viewer' ? 'memoryViewers' : trigger.kind;
+
+    return config[rule === 'gift' ? 'gifts' : rule].enabled;
+  }
+
   function tick() {
     if (flushVoice()) {
       return;
@@ -576,13 +590,17 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
       return;
     }
 
+    const config = host.settings();
+
+    if (state.pending && !pendingRuleEnabled(state.pending, config)) {
+      state.pending = undefined;
+    }
+
     if (state.pending && !host.isRunning(conversationId) && !typing(conversationId)) {
       if (fire(state.pending)) {
         return;
       }
     }
-
-    const config = host.settings();
 
     if (supports(host.platforms(), 'danmaku')) {
       checkSilence(config, now);

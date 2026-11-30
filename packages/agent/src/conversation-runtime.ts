@@ -10,6 +10,8 @@ import { createMemoryAgentTools, streamerSource } from '@herald/memory-tool';
 import type { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 
+import { createAssistantSettingsTools } from './assistant-settings-tools.ts';
+import type { AssistantSettingsAccess } from './assistant-settings-tools.ts';
 import {
   manualCompactionType,
   readConversationUsage,
@@ -54,6 +56,7 @@ interface ConversationRuntimeOptions {
   conversation: (id: string) => Conversation;
   currentModel: (id: string) => Promise<Pick<AgentOptions, 'modelRuntime' | 'model' | 'thinking'>>;
   agentSettings: () => Pick<AgentOptions, 'systemPromptExtra' | 'builtinTools'>;
+  assistantSettings?: AssistantSettingsAccess;
   memory: ReturnType<typeof openMemoryLibrary>;
   danmaku: DanmakuStore;
   platforms: () => readonly LivePlatform[];
@@ -132,6 +135,7 @@ export function createConversationRuntime({
   conversation: getConversation,
   currentModel,
   agentSettings,
+  assistantSettings,
   memory,
   danmaku,
   platforms,
@@ -219,6 +223,7 @@ export function createConversationRuntime({
     conversation: Conversation,
     tools: AgentTools,
     streamerSources: readonly string[],
+    hasStreamerMessage = false,
   ) {
     const { modelRuntime, model, thinking } = await currentModel(conversation.id);
 
@@ -238,6 +243,10 @@ export function createConversationRuntime({
 
     // 主播消息的溯源 ID 只写进记忆记录，不放进工具描述，保持提示缓存稳定。
     const sourceId = randomUUID();
+
+    const settingsTools = assistantSettings
+      ? createAssistantSettingsTools(assistantSettings, conversation.id, hasStreamerMessage)
+      : [];
 
     const memoryTools = createMemoryAgentTools({
       memory,
@@ -275,6 +284,7 @@ export function createConversationRuntime({
       tools: [
         ...(tools ?? []),
         ...memoryTools,
+        ...settingsTools,
         createDanmakuTool(danmaku, eligible),
         ...createViewerProfileTools(eligible, readViewerCookie),
       ],
@@ -373,10 +383,12 @@ export function createConversationRuntime({
       await exclusive(id, async () => {
         const voice = freshVoice(conversation);
 
-        const { session, expandSkills } = await startAgent(conversation, tools, [
-          prepared.streamerText,
-          ...(voice?.sentences ?? []),
-        ]);
+        const { session, expandSkills } = await startAgent(
+          conversation,
+          tools,
+          [prepared.streamerText, ...(voice?.sentences ?? [])],
+          Boolean(prepared.streamerText),
+        );
 
         const finish = trackReplies(session, publish);
 

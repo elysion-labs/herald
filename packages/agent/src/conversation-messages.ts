@@ -1,6 +1,10 @@
-import { reminderTrigger } from '@herald/live-assistant/settings';
-import type { ReminderTrigger } from '@herald/live-assistant/settings';
+import { assistantSettingsChangeResult, reminderTrigger } from '@herald/live-assistant/settings';
+import type {
+  AssistantSettingsChangeResult,
+  ReminderTrigger,
+} from '@herald/live-assistant/settings';
 
+import { updateAssistantSettingsToolName } from './assistant-settings-tools.ts';
 import type { createLiveAgent, createSessionStore } from './index.ts';
 
 export const reminderType = 'herald-reminder';
@@ -86,14 +90,33 @@ interface HistoryTurn {
   trigger?: ReminderTrigger;
 }
 
-type ConversationTrace =
+export type ConversationTrace =
   | { kind: 'thinking'; text: string }
-  | { kind: 'tool'; name: string; input: string; failed?: boolean };
+  | {
+      kind: 'tool';
+      name: string;
+      input: string;
+      failed?: boolean;
+      settingsChange?: AssistantSettingsChangeResult;
+    };
+
+interface TraceResult {
+  failed: boolean;
+  settingsChange?: AssistantSettingsChangeResult;
+}
+
+function toolTraceResult(name: string, failed: boolean, details: unknown): TraceResult {
+  if (name !== updateAssistantSettingsToolName || failed) {
+    return { failed };
+  }
+
+  return { failed, settingsChange: assistantSettingsChangeResult.safeParse(details).data };
+}
 
 export type AgentSession = Awaited<ReturnType<typeof createLiveAgent>>['session'];
 type AssistantMessage = Extract<AgentSession['messages'][number], { role: 'assistant' }>;
 
-function assistantContent(message: AssistantMessage, results: Map<string, boolean>) {
+function assistantContent(message: AssistantMessage, results: Map<string, TraceResult>) {
   const text = message.content
     .flatMap(part => (part.type === 'text' ? [part.text] : []))
     .join('\n');
@@ -109,7 +132,7 @@ function assistantContent(message: AssistantMessage, results: Map<string, boolea
           kind: 'tool',
           name: part.name,
           input: JSON.stringify(part.arguments, null, 2),
-          failed: results.get(part.id),
+          ...results.get(part.id),
         },
       ];
     }
@@ -128,7 +151,7 @@ export function subscribeToReplies(
   onAgentEnd: () => void,
 ) {
   const pending: AssistantMessage[] = [];
-  const results = new Map<string, boolean>();
+  const results = new Map<string, TraceResult>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function flush() {
@@ -146,7 +169,12 @@ export function subscribeToReplies(
     }
 
     if (event.type === 'tool_execution_end') {
-      results.set(event.toolCallId, event.isError);
+      const result: unknown = event.result;
+
+      const details =
+        result && typeof result === 'object' && 'details' in result ? result.details : undefined;
+
+      results.set(event.toolCallId, toolTraceResult(event.toolName, event.isError, details));
     } else if (
       event.type === 'message_start' ||
       event.type === 'message_update' ||
@@ -181,7 +209,9 @@ export function readConversationHistory(entries: readonly SessionEntry[]) {
   const toolResults = new Map(
     entries.flatMap(entry => {
       if (entry.type === 'message' && entry.message.role === 'toolResult') {
-        return [[entry.message.toolCallId, entry.message.isError] as const];
+        const { toolCallId, toolName, isError, details } = entry.message;
+
+        return [[toolCallId, toolTraceResult(toolName, isError, details)] as const];
       }
 
       return [];

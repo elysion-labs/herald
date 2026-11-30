@@ -24,6 +24,8 @@ export function useWorkspace() {
 
 export const workspaceKey = (id: string) => ['workspace', id];
 
+export const assistantSettingsKey = (id: string) => [...workspaceKey(id), 'assistant-settings'];
+
 export const conversationsKey = (id: string) => [...workspaceKey(id), 'conversations'];
 
 export function useConversations() {

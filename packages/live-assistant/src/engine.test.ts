@@ -95,6 +95,34 @@ function setup(id: string, overrides: HostOverrides = {}) {
 
 afterEach(() => vi.useRealTimers());
 
+it('关闭关注词后不再发送已有的待处理提醒', async () => {
+  vi.useFakeTimers();
+  let busy = true;
+  let enabled = true;
+
+  const { assistant, events, remind } = setup('workspace', {
+    isRunning: () => busy,
+    settings: () => ({ ...defaultAssistantSettings, keywords: { enabled, words: ['抽奖'] } }),
+  });
+
+  try {
+    events.emit('message', {
+      platform: 'bilibili',
+      authorId: '123',
+      authorName: '观众',
+      text: '要抽奖吗',
+      receivedAt: Date.now(),
+    });
+    enabled = false;
+    busy = false;
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).not.toHaveBeenCalled();
+  } finally {
+    assistant.dispose();
+  }
+});
+
 it('在助手空闲且主播停止说话后，将多次句尾合并成一轮', async () => {
   vi.useFakeTimers();
   let busy = true;

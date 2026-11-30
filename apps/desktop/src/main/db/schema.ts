@@ -1,6 +1,6 @@
-import type { AssistantSettings } from '@herald/live-assistant/settings';
+import type { AssistantSettingChange, AssistantSettings } from '@herald/live-assistant/settings';
 import { sql } from 'drizzle-orm';
-import { blob, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 import type { ChatModelChoice, CustomProvider } from '../../shared/model-settings.ts';
 import { platforms } from '../../shared/platforms.ts';
@@ -62,6 +62,19 @@ export const modelKeys = sqliteTable('model_keys', {
   id: text().primaryKey(),
   value: blob({ mode: 'buffer' }).notNull(),
 });
+
+export const assistantSettingsChanges = sqliteTable(
+  'assistant_settings_changes',
+  {
+    id: text().primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    changes: text({ mode: 'json' }).$type<AssistantSettingChange[]>().notNull(),
+    undone: integer({ mode: 'boolean' }).notNull().default(false),
+  },
+  table => [index('assistant_settings_changes_conversation').on(table.conversationId)],
+);
 
 export const customModelProviders = sqliteTable('custom_model_providers', {
   id: text().primaryKey(),
