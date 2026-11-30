@@ -6,7 +6,7 @@ import { adapters, supports } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
 import { reminderPrompt } from '@herald/live-assistant';
 import type { ReminderTrigger } from '@herald/live-assistant/settings';
-import { createMemoryAgentTools } from '@herald/memory-tool';
+import { createMemoryAgentTools, streamerSource } from '@herald/memory-tool';
 import type { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 
@@ -147,13 +147,13 @@ export function createConversationRuntime({
       ? { sessionId: conversation.id }
       : { newSessionId: conversation.id };
 
+    // 主播消息的溯源 ID 只写进记忆记录，不放进工具描述，保持提示缓存稳定。
     const sourceId = randomUUID();
     const identifiers = streamerText.match(/[a-z\d_-]+/gi);
 
     const memoryTools = createMemoryAgentTools({
       memory,
       platforms: eligible,
-      streamerSourceId: sourceId,
       verifyEvidence(input, id, target) {
         const { viewerId, quote } = input;
         const uid = viewerId?.trim();
@@ -168,11 +168,12 @@ export function createConversationRuntime({
         }
 
         if (
-          id === sourceId &&
+          id === streamerSource &&
+          streamerText &&
           streamerText.includes(excerpt) &&
           (!uid || identifiers?.includes(uid))
         ) {
-          return { id, type: 'streamer' };
+          return { id: sourceId, type: 'streamer' };
         }
       },
     });
