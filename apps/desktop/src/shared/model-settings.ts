@@ -22,17 +22,6 @@ const modelLimits = {
   images: z.boolean(),
 };
 
-export const modelSelection = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('preset'), provider: modelId, model: modelId }),
-  z.object({
-    kind: z.literal('custom'),
-    api: z.enum(modelApis),
-    baseUrl,
-    model: modelId,
-    ...modelLimits,
-  }),
-]);
-
 const credential = {
   apiKey: z.string().trim().min(1).max(4096).optional(),
   clearKey: z.boolean().optional(),
@@ -70,6 +59,8 @@ export const customProviderInput = z.object({
 });
 
 export const presetKeyInput = z.object({ provider: modelId, ...credential });
+
+export const removeProviderInput = z.object({ id: customProvider.shape.id });
 
 export const modelDiscovery = z.object({
   id: customProvider.shape.id,

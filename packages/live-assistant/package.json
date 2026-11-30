@@ -1,0 +1,15 @@
+{
+  "name": "@herald/live-assistant",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./settings": "./src/settings.ts",
+    "./suggestion": "./src/suggestion.ts"
+  },
+  "dependencies": {
+    "@herald/live": "workspace:*",
+    "zod": "^4"
+  }
+}

@@ -1,0 +1,22 @@
+appId: com.elysionjs.herald
+productName: Herald
+directories:
+  buildResources: resources
+  output: dist/windows
+files:
+  - out/**
+  - drizzle/**/migration.sql
+  - resources/herald-app-icon.png
+  - '!**/node_modules/@herald/*/src/**'
+  # QMD 只用于全文检索，无需 llama.cpp 的本地推理后端。
+  - '!**/node_modules/@node-llama-cpp/**'
+  - '!**/node_modules/**/prebuilds/{darwin,linux,linuxmusl,win32-arm64}*{,/**}'
+win:
+  executableName: Herald
+  icon: resources/herald-app-icon.png
+nsis:
+  artifactName: ${productName}-${version}-setup.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  createDesktopShortcut: always
+npmRebuild: false
