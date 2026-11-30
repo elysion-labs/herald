@@ -348,7 +348,7 @@ function Topbar({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground rounded-lg"
+          className="panel-toggle text-muted-foreground rounded-lg"
           aria-label={panelOpen ? '收起第二栏' : '展开第二栏'}
           aria-controls={onTogglePanel ? 'workspace-list' : undefined}
           aria-expanded={panelOpen}
@@ -502,7 +502,7 @@ function DanmakuToggle() {
       <Button
         variant="ghost"
         size="icon-sm"
-        className="text-muted-foreground rounded-lg"
+        className="panel-toggle text-muted-foreground rounded-lg"
         aria-label={label}
         title={label}
         aria-expanded={danmakuOpen}

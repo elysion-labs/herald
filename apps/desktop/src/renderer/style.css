@@ -309,6 +309,10 @@ a:focus-visible {
   gap: 6px;
   padding-right: calc(var(--window-controls) + 8px);
 }
+.panel-toggle[aria-expanded='true']:not(:hover) {
+  background-color: transparent;
+  color: var(--muted-foreground);
+}
 .window-rail-control {
   display: grid;
   width: 54px;
