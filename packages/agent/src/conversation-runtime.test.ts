@@ -1,16 +1,33 @@
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import type { createMemoryAgentTools } from '@herald/memory-tool';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { readConversationHistory } from './conversation-messages.ts';
+
+type VerifyEvidence = Parameters<typeof createMemoryAgentTools>[0]['verifyEvidence'];
 
 const agent = vi.hoisted(() => ({
   /** 每次运行发出的提醒内容。 */
   prompts: [] as string[],
   /** 依次决定每次运行模型的结果。 */
   outcomes: [] as ('error' | 'skip' | 'reply')[],
+  verifyEvidence: undefined as VerifyEvidence | undefined,
   compact: vi.fn(),
   dispose: vi.fn(),
 }));
+
+vi.mock(import('@herald/memory-tool'), async importOriginal => {
+  const original = await importOriginal();
+
+  return {
+    ...original,
+    createMemoryAgentTools(options) {
+      agent.verifyEvidence = options.verifyEvidence;
+
+      return original.createMemoryAgentTools(options);
+    },
+  };
+});
 
 vi.mock('./index.ts', () => ({
   createLiveAgent: ({
@@ -44,10 +61,15 @@ vi.mock('./index.ts', () => ({
       },
       compact: () => agent.compact(),
       dispose: agent.dispose,
-      async sendCustomMessage({ content }: { content: string }) {
+      async sendCustomMessage(
+        { content }: { content: string },
+        options?: { triggerTurn?: boolean },
+      ) {
         agent.prompts.push(content);
 
-        return session.prompt(content);
+        if (options?.triggerTurn) {
+          await session.prompt(content);
+        }
       },
       async prompt(_text: string) {
         session.messages.push(message);
@@ -67,7 +89,11 @@ vi.mock('./index.ts', () => ({
 
 const { createConversationRuntime } = await import('./conversation-runtime.ts');
 
-function setup(hasConfiguredAuth = true, session?: SessionManager) {
+function setup(
+  hasConfiguredAuth = true,
+  session?: SessionManager,
+  readVoice?: Parameters<typeof createConversationRuntime>[0]['readVoice'],
+) {
   const rows = ['弹幕甲', '弹幕乙'];
   let cursor = 0;
   const onRunEnd = vi.fn();
@@ -83,7 +109,7 @@ function setup(hasConfiguredAuth = true, session?: SessionManager) {
       } as never),
     agentSettings: () => ({}),
     memory: { digest: () => undefined } as never,
-    danmaku: {} as never,
+    danmaku: { find: () => undefined } as never,
     platforms: () => ['bilibili'],
     room: () => undefined,
     readDanmaku() {
@@ -98,6 +124,7 @@ function setup(hasConfiguredAuth = true, session?: SessionManager) {
         },
       };
     },
+    readVoice,
     rename() {},
     onRunEnd,
   });
@@ -228,4 +255,41 @@ describe('Agent 运行结束事件', () => {
 
     expect(onRunEnd).not.toHaveBeenCalled();
   });
+});
+
+it('把主播语音追加到触发轮次，失败保留并在成功后确认消费', async () => {
+  const commit = vi.fn();
+  const { runtime } = setup(true, undefined, () => ({ sentences: ['明天给大家开箱'], commit }));
+  agent.prompts.length = 0;
+  agent.outcomes.push('error', 'reply');
+
+  await expect(runtime.remind('a', { kind: 'voice' }, [], () => {})).rejects.toThrow(
+    '模型调用失败',
+  );
+  expect(commit).not.toHaveBeenCalled();
+  await runtime.remind('a', { kind: 'voice' }, [], () => {});
+  expect(agent.prompts.filter(prompt => prompt.startsWith('【主播语音】'))).toEqual([
+    expect.stringContaining('明天给大家开箱'),
+    expect.stringContaining('明天给大家开箱'),
+  ]);
+  expect(commit).toHaveBeenCalledOnce();
+});
+
+it('记忆工具接受本轮语音原文，拒绝改写和与引文分开的 UID', async () => {
+  const { runtime } = setup(true, undefined, () => ({
+    sentences: ['明天给大家开箱', '观众 UID 456'],
+    commit() {},
+  }));
+
+  await runtime.remind('a', { kind: 'voice' }, [], () => {});
+  const verify = agent.verifyEvidence;
+  const fact = '明天开箱';
+
+  expect(verify?.({ fact, quote: '明天给大家开箱' }, 'streamer', undefined)).toMatchObject({
+    type: 'streamer',
+  });
+  expect(verify?.({ fact, quote: '明天我们开箱' }, 'streamer', undefined)).toBeUndefined();
+  expect(
+    verify?.({ fact, quote: '明天给大家开箱', viewerId: '456' }, 'streamer', 'bilibili'),
+  ).toBeUndefined();
 });

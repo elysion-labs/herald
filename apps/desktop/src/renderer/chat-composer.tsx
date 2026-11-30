@@ -27,6 +27,7 @@ import { ComposerCommands } from './composer-commands.tsx';
 import { composerIntent } from './composer-input.ts';
 import { ContextUsage } from './context-usage.tsx';
 import { rpc } from './rpc.ts';
+import { VoiceCaptureControl } from './voice-capture.tsx';
 import { useWorkspace } from './workspace-context.ts';
 
 export interface ComposerMessage {
@@ -114,6 +115,7 @@ export function ChatComposer({
   const submitLock = useRef(false);
   const compactLock = useRef(false);
   const frozen = busy || submitting;
+  const isAssistant = conversation?.mode === 'assistant';
   const actionsLocked = locked || submitting;
   const canCompact = !(actionsLocked || compactDisabled);
 
@@ -121,7 +123,7 @@ export function ChatComposer({
   function reportTyping() {
     const now = Date.now();
 
-    if (conversation?.mode === 'assistant' && now - typingReported.current > 3000) {
+    if (isAssistant && now - typingReported.current > 3000) {
       typingReported.current = now;
       void rpc.assistant.typing({ workspaceId, id }).catch(() => undefined);
     }
@@ -344,6 +346,7 @@ export function ChatComposer({
             onCompact={() => void compactSession()}
           />
           <ChatModelControls id={id} disabled={frozen} side={popupSide} />
+          <VoiceCaptureControl enabled={isAssistant} workspaceId={workspaceId} id={id} />
           <div className="ml-auto flex items-center gap-1">
             <ContextUsage
               id={id}

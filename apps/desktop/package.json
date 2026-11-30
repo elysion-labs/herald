@@ -27,6 +27,7 @@
     "drizzle-orm": "catalog:",
     "mammoth": "catalog:",
     "read-excel-file": "catalog:",
+    "sherpa-onnx-node": "catalog:",
     "turndown": "catalog:",
     "turndown-plugin-gfm": "catalog:",
     "zod": "^4"

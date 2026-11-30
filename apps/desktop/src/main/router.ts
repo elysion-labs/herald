@@ -3,7 +3,7 @@ import { EventEmitter, on } from 'node:events';
 
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
-import { assistantSettings } from '@herald/live-assistant/settings';
+import { assistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
 import { z } from 'zod';
@@ -20,8 +20,11 @@ import {
 } from '../shared/model-settings.ts';
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
+import { voiceChunkSize, voiceSettings } from '../shared/voice-settings.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import { createVoiceCapture } from './voice-capture.ts';
+import type { createVoiceModels } from './voice-models.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
 import { clearPlatformAccount } from './workspace-session.ts';
 import type { openWorkspace } from './workspace.ts';
@@ -33,6 +36,9 @@ const workspaceInput = z.object({ workspaceId });
 const roomInput = workspaceInput.extend({ platform });
 const bindingInput = roomInput.extend({ room: z.string().trim().min(1).max(512) });
 const conversationInput = workspaceInput.extend({ id: z.uuid() });
+const voiceToken = z.object({ token: z.uuid() });
+const audioLength = Math.ceil((voiceChunkSize * Float32Array.BYTES_PER_ELEMENT) / 3) * 4;
+
 const coordinate = z.number().int().min(0).max(16384);
 const dimension = coordinate.min(1);
 const viewerId = z.string().trim().min(1).max(128);
@@ -97,6 +103,7 @@ function changeBinding(workspace: Workspace, platform: LivePlatform, room: strin
 export function createRouter(
   workspaces: ReturnType<typeof openWorkspaces>,
   browsers: ReturnType<typeof createWorkspaceBrowsers>,
+  voiceModels: ReturnType<typeof createVoiceModels>,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
@@ -124,7 +131,26 @@ export function createRouter(
     return browsers.get(id);
   }
 
+  const voice = createVoiceCapture(
+    voiceModels,
+    ({ workspaceId, id }) => {
+      if (
+        get(workspaceId).assistantConversation()?.id !== id ||
+        service(workspaceId).live.isEnding()
+      ) {
+        throw new ORPCError('CONFLICT', { message: '只能在当前直播助手会话中收音' });
+      }
+    },
+    ({ workspaceId, id }, result) => {
+      get(workspaceId).addVoice(id, result.sentences);
+      service(workspaceId).assistant.voice(id, result);
+    },
+    ({ workspaceId, id }) =>
+      assistants.get(workspaceId)?.assistant.voice(id, { speaking: false, ended: false }),
+  );
+
   function dispose() {
+    voice.close();
     browsers.dispose();
 
     for (const { assistant } of assistants.values()) {
@@ -153,6 +179,7 @@ export function createRouter(
 
         const rows = await workspaces.remove(id, () => {
           browsers.remove(id);
+          voice.closeWorkspace(id);
           assistants.get(id)?.assistant.dispose();
           assistants.delete(id);
         });
@@ -257,14 +284,18 @@ export function createRouter(
       start: os
         .input(workspaceInput)
         .handler(({ input }) => service(input.workspaceId).live.start()),
-      end: os.input(workspaceInput).handler(({ input }) => service(input.workspaceId).live.end()),
+      end: os.input(workspaceInput).handler(({ input }) => {
+        voice.closeWorkspace(input.workspaceId);
+
+        return service(input.workspaceId).live.end();
+      }),
     },
     assistant: {
       settings: os
         .input(workspaceInput)
         .handler(({ input }) => get(input.workspaceId).getAssistantSettings()),
       saveSettings: os
-        .input(workspaceInput.extend({ settings: assistantSettings.partial() }))
+        .input(workspaceInput.extend({ settings: assistantSettingsUpdate }))
         .handler(({ input }) => get(input.workspaceId).saveAssistantSettings(input.settings)),
       watch: os
         .input(workspaceInput)
@@ -288,7 +319,32 @@ export function createRouter(
           ),
         ),
     },
+    voiceModels: {
+      status: os.handler(() => voiceModels.status()),
+      download: os.handler(() => voiceModels.startDownload()),
+      remove: os.handler(() => {
+        if (voice.isActive()) {
+          throw new ORPCError('CONFLICT', { message: '请先停止收音，再删除语音模型' });
+        }
+
+        return voiceModels.remove();
+      }),
+    },
+    voice: {
+      start: os
+        .input(conversationInput)
+        .handler(({ input, signal }) => voice.start(input, settings.voice().silenceMs, signal)),
+      audio: os
+        .input(voiceToken.extend({ pcm: z.base64().length(audioLength) }))
+        .handler(({ input }) => voice.push(input.token, input.pcm)),
+      stop: os.input(voiceToken).handler(({ input }) => voice.stop(input.token)),
+      cancel: os.input(voiceToken).handler(({ input }) => voice.cancel(input.token)),
+    },
     settings: {
+      voice: os.handler(() => settings.voice()),
+      saveVoice: os
+        .input(voiceSettings.partial())
+        .handler(({ input }) => settings.saveVoice(input)),
       notifications: os.handler(() => settings.notifications()),
       saveNotifications: os
         .input(notificationSettings.partial())

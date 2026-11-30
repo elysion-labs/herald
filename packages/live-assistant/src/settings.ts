@@ -74,11 +74,20 @@ export const assistantSettings = z.object({
   liveStart: z.object({ enabled }).default({ enabled: true }),
   /** 下播后自动复盘。 */
   liveEnd: z.object({ enabled }).default({ enabled: true }),
+  voice: z
+    .object({ inject: enabled, autoThink: enabled })
+    .default({ inject: true, autoThink: true }),
   /** 两次提醒之间的最短间隔。 */
   cooldownSeconds: z.number().int().min(15).max(3600),
 });
 
 export type AssistantSettings = z.infer<typeof assistantSettings>;
+
+export const assistantSettingsUpdate = assistantSettings.omit({ voice: true }).partial().extend({
+  voice: assistantSettings.shape.voice.unwrap().partial().optional(),
+});
+
+export type AssistantSettingsUpdate = z.infer<typeof assistantSettingsUpdate>;
 
 export const defaultAssistantSettings: AssistantSettings = {
   silence: { enabled: true, seconds: 120 },
@@ -87,6 +96,7 @@ export const defaultAssistantSettings: AssistantSettings = {
   periodic: { enabled: false, minutes: 5, minMessages: 3 },
   liveStart: { enabled: true },
   liveEnd: { enabled: true },
+  voice: { inject: true, autoThink: true },
   gifts: { enabled: true, minValue: 10, superChat: true, guard: true, pace: 'balanced' },
   entry: { enabled: true, withMemory: true, guard: true, minBadgeLevel: 20, minPayLevel: 30 },
   welcome: { enabled: false },
@@ -141,6 +151,7 @@ const currentReminderTrigger = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('periodic'), minutes: z.number(), count: z.number() }),
   z.object({ kind: z.literal('liveStart'), startedAt: z.number() }),
   z.object({ kind: z.literal('liveEnd'), startedAt: z.number(), endedAt: z.number() }),
+  z.object({ kind: z.literal('voice') }),
   z.object({
     kind: z.literal('gift'),
     items: giftItem.array().min(1),
@@ -205,6 +216,7 @@ const summaries: Summary = {
   periodic: trigger => `近 ${trigger.minutes} 分钟 ${trigger.count} 条弹幕`,
   liveStart: trigger => `${liveTime(trigger.startedAt)} 开播`,
   liveEnd: trigger => `${liveTime(trigger.startedAt)} 至 ${liveTime(trigger.endedAt)}`,
+  voice: () => '主播结束说话',
   gift: ({ items }) => {
     const [first] = items;
 

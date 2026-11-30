@@ -1,6 +1,6 @@
 import type { LiveCapability, LivePlatformInfo } from '@herald/live';
 import { giftPaces } from '@herald/live-assistant/settings';
-import type { AssistantSettings } from '@herald/live-assistant/settings';
+import type { AssistantSettings, AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -63,7 +63,8 @@ function useAssistantSettings() {
   const query = useQuery({ queryKey, queryFn: () => rpc.assistant.settings({ workspaceId }) });
 
   const save = useMutation({
-    mutationFn: (input: Partial<AssistantSettings>) =>
+    scope: { id: `assistant-settings:${workspaceId}` },
+    mutationFn: (input: AssistantSettingsUpdate) =>
       rpc.assistant.saveSettings({ workspaceId, settings: input }),
     onSuccess: saved => client.setQueryData(queryKey, saved),
   });
@@ -162,7 +163,7 @@ function RuleRow({
 
 type Settings = AssistantSettings;
 type GiftPace = Settings['gifts']['pace'];
-type Save = (input: Partial<Settings>) => void;
+type Save = (input: AssistantSettingsUpdate) => void;
 
 /** 规则下面的子项：标题在左、开关或数字在右，略微缩进表示从属关系。 */
 function SubField({
@@ -487,6 +488,20 @@ function AssistantSettingsCard({
         <CardDescription>当前工作区 · {name}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
+        <RuleRow
+          id="rule-voice-inject"
+          label="注入语音转写"
+          description="把新识别的句子作为「主播语音」加到本工作区的助手上下文"
+          checked={settings.voice.inject}
+          onCheckedChange={inject => save({ voice: { inject } })}
+        />
+        <RuleRow
+          id="rule-voice-think"
+          label="句尾自动思考"
+          description="说话结束后启动一轮思考。关闭转写注入时，助手会根据已有上下文和新弹幕思考"
+          checked={settings.voice.autoThink}
+          onCheckedChange={autoThink => save({ voice: { autoThink } })}
+        />
         {!platforms.length && (
           <p className="text-muted-foreground text-sm">绑定直播间后可以配置对应的提醒。</p>
         )}

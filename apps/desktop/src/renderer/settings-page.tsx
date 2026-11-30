@@ -1,5 +1,13 @@
 import { Link, Navigate } from '@tanstack/react-router';
-import { AudioLines, Bot, FileText, RadioTower, SlidersHorizontal, Volume2 } from 'lucide-react';
+import {
+  AudioLines,
+  Bot,
+  FileText,
+  Mic,
+  RadioTower,
+  SlidersHorizontal,
+  Volume2,
+} from 'lucide-react';
 import { useEffect } from 'react';
 
 import { AgentCapabilitySettings, SystemPromptSettings } from './agent-settings.tsx';
@@ -7,6 +15,7 @@ import { AssistantSettingsPanel } from './assistant-settings.tsx';
 import { ModelSettings } from './model-settings.tsx';
 import { NotificationSettingsPanel } from './notification-settings.tsx';
 import { PlatformSettings } from './platform-settings.tsx';
+import { VoiceSettingsPanel } from './voice-settings.tsx';
 
 const groups = [
   {
@@ -23,6 +32,7 @@ const groups = [
       { id: 'prompt', label: '系统提示词', icon: FileText, content: SystemPromptSettings },
       { id: 'agent', label: 'Agent 能力', icon: Bot, content: AgentCapabilitySettings },
       { id: 'notifications', label: '提示音', icon: Volume2, content: NotificationSettingsPanel },
+      { id: 'voice', label: '语音转写', icon: Mic, content: VoiceSettingsPanel },
     ],
   },
 ] as const;

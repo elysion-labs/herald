@@ -6,7 +6,7 @@ import { createConversationRuntime } from '@herald/agent';
 import type { AgentRunEnd, AgentTools } from '@herald/agent';
 import { openDanmakuStore } from '@herald/danmaku';
 import { assistantSettings } from '@herald/live-assistant/settings';
-import type { AssistantSettings } from '@herald/live-assistant/settings';
+import type { AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 import { eq } from 'drizzle-orm';
@@ -23,6 +23,7 @@ import { openLiveSessionIndex } from './live-session-index.ts';
 import type { openModelSettings } from './model-settings.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { openSessionIndex } from './session-index.ts';
+import { createVoiceContext } from './voice-context.ts';
 
 export type { ConversationMode } from './session-index.ts';
 
@@ -54,6 +55,7 @@ export function openWorkspace({
 
   const sessions = openSessionIndex(db, directory, id);
   const liveSessions = openLiveSessionIndex(db, id, sessions, danmaku);
+  const voice = createVoiceContext();
 
   /** 过长的文档全文存在工作区里：agent 的 read 工具只能访问工作区目录。 */
   function saveDocument(name: string, markdown: string) {
@@ -93,6 +95,8 @@ export function openWorkspace({
       ),
     readDanmaku: conversationId =>
       readDanmaku(db, danmaku, sessions.conversation(conversationId), rooms.boundPlatforms()),
+    readVoice: conversationId =>
+      getAssistantSettings().voice.inject ? voice.read(conversationId) : undefined,
   });
 
   function getAssistantSettings() {
@@ -113,10 +117,26 @@ export function openWorkspace({
     ...sessions,
     ...liveSessions,
     ...runtime,
+    addVoice(id: string, sentences: readonly string[]) {
+      if (sentences.length && getAssistantSettings().voice.inject) {
+        voice.add(id, sentences);
+      }
+    },
     getAssistantSettings,
-    saveAssistantSettings(input: Partial<AssistantSettings>) {
-      const assistant = assistantSettings.parse({ ...getAssistantSettings(), ...input });
+    saveAssistantSettings(input: AssistantSettingsUpdate) {
+      const current = getAssistantSettings();
+
+      const assistant = assistantSettings.parse({
+        ...current,
+        ...input,
+        voice: { ...current.voice, ...input.voice },
+      });
+
       db.update(workspaces).set({ assistant }).where(eq(workspaces.id, id)).run();
+
+      if (!assistant.voice.inject) {
+        voice.clear();
+      }
 
       return assistant;
     },
