@@ -330,6 +330,9 @@ export function createRouter(
       usage: os
         .input(conversationInput)
         .handler(({ input }) => get(input.workspaceId).usage(input.id)),
+      compact: os
+        .input(conversationInput)
+        .handler(({ input }) => get(input.workspaceId).compact(input.id)),
       send: os
         .input(
           z
