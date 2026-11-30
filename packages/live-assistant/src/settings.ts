@@ -96,6 +96,16 @@ const entryViewer = z.object({
 
 export type EntryViewer = z.infer<typeof entryViewer>;
 
+const giftItem = z.object({
+  platform,
+  viewerId: z.string().nullable(),
+  viewerName: z.string().nullable(),
+  item: z.string(),
+  value: z.number().nullable(),
+});
+
+export type GiftItem = z.infer<typeof giftItem>;
+
 const currentReminderTrigger = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('silence'), seconds: z.number() }),
   z.object({
@@ -118,11 +128,7 @@ const currentReminderTrigger = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('liveEnd'), startedAt: z.number(), endedAt: z.number() }),
   z.object({
     kind: z.literal('gift'),
-    platform,
-    viewerId: z.string().nullable(),
-    viewerName: z.string().nullable(),
-    item: z.string(),
-    value: z.number().nullable(),
+    items: giftItem.array().min(1),
   }),
   z.object({
     kind: z.literal('entry'),
@@ -148,7 +154,15 @@ const legacyEntryTrigger = entryViewer
   .extend({ kind: z.literal('entry') })
   .transform(({ kind, ...viewer }) => ({ kind, viewers: [viewer] }));
 
-export const reminderTrigger = z.union([currentReminderTrigger, legacyEntryTrigger]);
+const legacyGiftTrigger = giftItem
+  .extend({ kind: z.literal('gift') })
+  .transform(({ kind, ...item }) => ({ kind, items: [item] }));
+
+export const reminderTrigger = z.union([
+  currentReminderTrigger,
+  legacyEntryTrigger,
+  legacyGiftTrigger,
+]);
 
 /** 开播推荐、下播复盘与礼物答谢必须给出结果，不能回复 SKIP。 */
 export function isLifecycleTrigger(trigger: ReminderTrigger) {
@@ -176,7 +190,17 @@ const summaries: Summary = {
   periodic: trigger => `近 ${trigger.minutes} 分钟 ${trigger.count} 条弹幕`,
   liveStart: trigger => `${liveTime(trigger.startedAt)} 开播`,
   liveEnd: trigger => `${liveTime(trigger.startedAt)} 至 ${liveTime(trigger.endedAt)}`,
-  gift: trigger => `${trigger.viewerName ?? '观众'} ${trigger.item}`,
+  gift: ({ items }) => {
+    const [first] = items;
+
+    if (!first) {
+      return '礼物答谢';
+    }
+
+    const summary = `${first.viewerName ?? '观众'} ${first.item}`;
+
+    return items.length === 1 ? summary : `${summary} 等 ${items.length} 项互动`;
+  },
   entry: ({ viewers }) => {
     const [first, second] = viewers;
 
@@ -212,10 +236,11 @@ export function reminderPlatform(trigger: ReminderTrigger) {
     return trigger.platform;
   }
 
-  if (trigger.kind === 'entry') {
-    const [first] = trigger.viewers;
+  if (trigger.kind === 'entry' || trigger.kind === 'gift') {
+    const sources = trigger.kind === 'entry' ? trigger.viewers : trigger.items;
+    const [first] = sources;
 
-    if (first && trigger.viewers.every(viewer => viewer.platform === first.platform)) {
+    if (first && sources.every(source => source.platform === first.platform)) {
       return first.platform;
     }
   }

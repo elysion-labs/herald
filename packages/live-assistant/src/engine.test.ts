@@ -69,7 +69,25 @@ function setup(id: string, overrides: HostOverrides = {}) {
     });
   }
 
-  return { assistant, enter, events, remind };
+  function sendGift(
+    viewerId: string,
+    detail: Partial<Omit<Extract<LiveActivity, { kind: 'gift' }>, 'kind' | 'viewer'>> = {},
+  ) {
+    events.emit('activity', {
+      kind: 'gift',
+      platform: 'bilibili',
+      roomId: '1',
+      key: null,
+      receivedAt: Date.now(),
+      giftName: '礼物',
+      count: 1,
+      value: 10,
+      ...detail,
+      viewer: { id: viewerId, name: viewerId, badge: null, guardLevel: null, payLevel: null },
+    });
+  }
+
+  return { assistant, enter, events, remind, sendGift };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -96,24 +114,18 @@ it('按工作区合并定时统计，互动提醒保留事件平台', async () =
     );
     expect(separate.remind).not.toHaveBeenCalled();
 
-    combined.events.emit('activity', {
-      kind: 'gift',
-      platform: 'douyin',
-      roomId: '2',
-      key: null,
-      receivedAt: Date.now(),
-      giftName: '礼物',
-      count: 1,
-      value: 20,
-      viewer: { id: '123', name: '观众', badge: null, guardLevel: null, payLevel: null },
-    });
+    combined.sendGift('123', { platform: 'douyin', roomId: '2', value: 20 });
+    await vi.advanceTimersByTimeAsync(8000);
     expect(combined.remind).toHaveBeenLastCalledWith(
       'combined',
-      expect.objectContaining({ kind: 'gift', platform: 'douyin' }),
+      expect.objectContaining({
+        kind: 'gift',
+        items: [expect.objectContaining({ platform: 'douyin' })],
+      }),
       expect.any(Function),
     );
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(62_000);
     expect(combined.remind.mock.lastCall?.[1]).toMatchObject({
       kind: 'entry',
       viewers: [{ viewerId: '进场观众' }],
@@ -122,6 +134,159 @@ it('按工作区合并定时统计，互动提醒保留事件平台', async () =
     combined.assistant.dispose();
     separate.assistant.dispose();
   }
+});
+
+it('在固定窗口合并达标礼物，按平台和 UID 累加数量并忽略重复事件', async () => {
+  vi.useFakeTimers();
+  const { assistant, remind, sendGift } = setup('live');
+
+  try {
+    sendGift('低于门槛', { value: 9 });
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(remind).not.toHaveBeenCalled();
+
+    sendGift('42', { count: 2, value: 20, key: '1' });
+    sendGift('42', { count: 2, value: 20, key: '1' });
+    await vi.advanceTimersByTimeAsync(7000);
+    sendGift('42', { count: 3, value: 30 });
+    sendGift('42', { platform: 'douyin', key: '1' });
+    sendGift('其他观众');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(remind).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(remind).toHaveBeenCalledTimes(1);
+    const trigger = reminderTrigger.parse(remind.mock.lastCall?.[1]);
+    expect(trigger).toMatchObject({
+      kind: 'gift',
+      items: [
+        { platform: 'bilibili', viewerId: '42', item: '送出 礼物 ×5', value: 50 },
+        { platform: 'douyin', viewerId: '42', item: '送出 礼物 ×1', value: 10 },
+        { viewerId: '其他观众' },
+      ],
+    });
+    expect(describeTrigger(trigger)).toBe('42 送出 礼物 ×5 等 3 项互动');
+    expect(reminderPlatform(trigger)).toBeUndefined();
+    expect(reminderPrompt(trigger, '[]')).toContain('合并答谢多位观众');
+
+    sendGift('下批观众');
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(remind).toHaveBeenCalledTimes(2);
+    expect(remind.mock.lastCall?.[1]).toMatchObject({ items: [{ viewerId: '下批观众' }] });
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('优先互动缩短窗口并排在普通礼物前，主播输入时也能处理', async () => {
+  vi.useFakeTimers();
+  const { assistant, events, remind, sendGift } = setup('live');
+
+  try {
+    sendGift('普通礼物');
+    await vi.advanceTimersByTimeAsync(2000);
+    assistant.typing('live');
+    events.emit('activity', {
+      kind: 'superChat',
+      platform: 'bilibili',
+      roomId: '1',
+      key: 'sc',
+      receivedAt: Date.now(),
+      viewer: { id: 'sc', name: '留言观众', badge: null, guardLevel: null, payLevel: null },
+      text: '想听这首歌',
+      value: 30,
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    sendGift('大额礼物', { value: 100 });
+    expect(remind).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(remind).toHaveBeenCalledTimes(1);
+    expect(remind.mock.lastCall?.[1]).toMatchObject({
+      items: [
+        { item: '醒目留言：「想听这首歌」' },
+        { viewerId: '大额礼物' },
+        { viewerId: '普通礼物' },
+      ],
+    });
+
+    sendGift('下批大额礼物', { value: 100 });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(remind).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remind).toHaveBeenCalledTimes(2);
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('忙碌期间跨窗口收到的礼物进入同一待处理批次', async () => {
+  vi.useFakeTimers();
+  let running = true;
+  const { assistant, remind, sendGift } = setup('live', { isRunning: () => running });
+
+  try {
+    sendGift('首位');
+    await vi.advanceTimersByTimeAsync(20_000);
+    sendGift('第二位', { value: 100 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    sendGift('首位');
+    expect(remind).not.toHaveBeenCalled();
+
+    running = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remind).toHaveBeenCalledTimes(1);
+    expect(remind.mock.lastCall?.[1]).toMatchObject({
+      items: [{ viewerId: '第二位' }, { viewerId: '首位', item: '送出 礼物 ×2' }],
+    });
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('下播时交付剩余答谢，切换场次时旧批次不会发给新会话', async () => {
+  vi.useFakeTimers();
+  let activeId: string | undefined = 'first';
+  const { assistant, remind, sendGift } = setup('first', { activeConversation: () => activeId });
+
+  try {
+    sendGift('下播前的观众');
+    activeId = undefined;
+    await assistant.flushGifts('first');
+    expect(remind).toHaveBeenCalledExactlyOnceWith(
+      'first',
+      expect.objectContaining({ items: [expect.objectContaining({ viewerId: '下播前的观众' })] }),
+      expect.any(Function),
+    );
+
+    activeId = 'second';
+    sendGift('旧场观众');
+    activeId = 'third';
+    sendGift('新场观众');
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(remind).toHaveBeenCalledTimes(2);
+    expect(remind).toHaveBeenLastCalledWith(
+      'third',
+      expect.objectContaining({ items: [expect.objectContaining({ viewerId: '新场观众' })] }),
+      expect.any(Function),
+    );
+  } finally {
+    assistant.dispose();
+  }
+});
+
+it('旧单人答谢记录仍显示原有摘要与平台', () => {
+  const trigger = reminderTrigger.parse({
+    kind: 'gift',
+    platform: 'bilibili',
+    viewerId: '42',
+    viewerName: '送礼观众',
+    item: '送出 礼物 ×1',
+    value: 10,
+  });
+
+  expect(describeTrigger(trigger)).toBe('送礼观众 送出 礼物 ×1');
+  expect(reminderPlatform(trigger)).toBe('bilibili');
 });
 
 it.each([

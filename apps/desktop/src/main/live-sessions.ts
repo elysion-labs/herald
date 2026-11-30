@@ -5,7 +5,7 @@ import { ORPCError } from '@orpc/server';
 import type { openWorkspace } from './workspace.ts';
 
 type Workspace = ReturnType<typeof openWorkspace>;
-type Assistant = Pick<ReturnType<typeof createLiveAssistant>, 'run'>;
+type Assistant = Pick<ReturnType<typeof createLiveAssistant>, 'run' | 'flushGifts'>;
 
 /** 开播和复盘以工作区为单位，直播结束后保留本场的平台快照。 */
 export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
@@ -46,6 +46,8 @@ export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
     ending = true;
 
     try {
+      await assistant.flushGifts(current.id);
+
       if (
         workspace.getAssistantSettings().liveEnd.enabled &&
         supports(current.livePlatforms, 'danmaku')
