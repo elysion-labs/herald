@@ -1441,10 +1441,10 @@ svg.lucide-chevron-down {
   max-height: min(420px, calc(100% - 120px));
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--floating-border);
+  border-radius: var(--radius);
   background: var(--popover);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 10%, transparent);
+  box-shadow: var(--floating-shadow);
   animation: fade-up 160ms var(--ease-out) both;
 }
 .todo-item {
