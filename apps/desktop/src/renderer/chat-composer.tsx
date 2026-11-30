@@ -23,8 +23,9 @@ import {
 import type { Attachment } from '../shared/attachments.ts';
 import type { Conversation } from './assistant-mode.tsx';
 import { ChatModelControls } from './chat-model-controls.tsx';
+import { ComposerCommands } from './composer-commands.tsx';
+import { composerIntent } from './composer-input.ts';
 import { ContextUsage } from './context-usage.tsx';
-import { QuickPrompts } from './quick-prompts.tsx';
 import { rpc } from './rpc.ts';
 import { VoiceCaptureControl } from './voice-capture.tsx';
 import { useWorkspace } from './workspace-context.ts';
@@ -79,23 +80,29 @@ export function ChatComposer({
   input,
   busy,
   locked,
+  compacting,
+  compactDisabled,
   centered,
   sendError,
   onDismissError,
   onSend,
+  onCompact,
   conversation,
 }: {
   id: string;
   conversation?: Conversation;
   input: RefObject<HTMLTextAreaElement | null>;
-  /** 正在发送：输入只读、附件不可改。 */
+  /** 发送或压缩中：输入只读、附件不可改。 */
   busy: boolean;
-  /** 发送或切换模型中：禁止提交。 */
+  /** 发送、压缩或切换模型中：禁止提交。 */
   locked: boolean;
+  compacting: boolean;
+  compactDisabled: boolean;
   centered: boolean;
   sendError: Error | null;
   onDismissError: () => void;
   onSend: (message: ComposerMessage) => Promise<unknown>;
+  onCompact: () => ReturnType<typeof rpc.conversations.compact>;
 }) {
   const { id: workspaceId } = useWorkspace();
   const picker = useRef<HTMLInputElement>(null);
@@ -106,8 +113,11 @@ export function ChatComposer({
   /** 从编码附件到发送结束都锁定本次提交，避免编辑丢失或重复提交。 */
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
+  const compactLock = useRef(false);
   const frozen = busy || submitting;
   const isAssistant = conversation?.mode === 'assistant';
+  const actionsLocked = locked || submitting;
+  const canCompact = !(actionsLocked || compactDisabled);
 
   /** 助手会话里主播正在输入时，告诉调度器先暂存非紧急提醒（最多每 3 秒一次）。 */
   function reportTyping() {
@@ -119,7 +129,8 @@ export function ChatComposer({
     }
   }
 
-  const canSend = Boolean(text.trim() || drafts.length) && !locked && !submitting;
+  const intent = composerIntent(text, drafts.length > 0);
+  const canSend = intent === 'compact' ? canCompact : intent === 'send' && !actionsLocked;
   const popupSide = centered ? 'bottom' : 'top';
 
   const latest = useRef(drafts);
@@ -171,9 +182,42 @@ export function ChatComposer({
     input.current?.focus();
   }
 
+  async function compactSession() {
+    if (!canCompact || submitLock.current || compactLock.current) {
+      return false;
+    }
+
+    compactLock.current = true;
+    setProblem(undefined);
+
+    try {
+      if ((await onCompact()).status === 'nothing-to-compact') {
+        setProblem('当前会话还没有足够的内容可以压缩。');
+
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : '压缩会话失败，请重试。');
+
+      return false;
+    } finally {
+      compactLock.current = false;
+    }
+  }
+
   async function submit() {
     // ref 同步生效，连续按下 Enter 时第二次提交在状态更新前就会被拦下。
-    if (!canSend || submitLock.current) {
+    if (!canSend || submitLock.current || compactLock.current) {
+      return;
+    }
+
+    if (intent === 'compact') {
+      if (await compactSession()) {
+        setText('');
+      }
+
       return;
     }
 
@@ -291,17 +335,26 @@ export function ChatComposer({
               event.target.value = '';
             }}
           />
-          <QuickPrompts
+          <ComposerCommands
             conversation={conversation}
-            disabled={locked || submitting}
+            disabled={actionsLocked}
+            compacting={compacting}
+            compactDisabled={!canCompact}
             side={popupSide}
             onProblem={setProblem}
             onSend={message => onSend({ text: message, attachments: [] })}
+            onCompact={() => void compactSession()}
           />
           <ChatModelControls id={id} disabled={frozen} side={popupSide} />
           <VoiceCaptureControl enabled={isAssistant} workspaceId={workspaceId} id={id} />
           <div className="ml-auto flex items-center gap-1">
-            <ContextUsage id={id} side={popupSide} />
+            <ContextUsage
+              id={id}
+              side={popupSide}
+              compacting={compacting}
+              compactDisabled={!canCompact}
+              onCompact={compactSession}
+            />
             <InputGroupButton
               type="submit"
               variant="default"

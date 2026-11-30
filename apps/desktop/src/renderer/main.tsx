@@ -24,7 +24,16 @@ import Lightbulb from 'kubai-icons-react/icons/lightbulb';
 import Messages from 'kubai-icons-react/icons/messages';
 import SkillsIcon from 'kubai-icons-react/icons/sparkles';
 import Tv from 'kubai-icons-react/icons/tv';
-import { ArrowLeft, ArrowRight, LoaderCircle, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  LoaderCircle,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Shrink,
+  X,
+} from 'lucide-react';
 import {
   Activity,
   createContext,
@@ -861,6 +870,15 @@ function HistoryItem({ entry }: { entry: HistoryEntry }) {
     return message.trigger ? <ReminderItem trigger={message.trigger} /> : null;
   }
 
+  if (message.role === 'system') {
+    return (
+      <p className="text-muted-foreground mx-auto my-3 flex max-w-3xl items-center justify-center gap-1.5 px-6 text-xs">
+        <Shrink className="size-3.5 shrink-0" aria-hidden="true" />
+        {message.text}
+      </p>
+    );
+  }
+
   return <UserTurn text={message.text} images={message.images} />;
 }
 
@@ -1057,6 +1075,21 @@ function ChatSession({ id }: { id: string }) {
   const startOverlay = useStartLiveOverlay(conversation, input);
 
   const reminder = useLiveReminder(id);
+  const compactionKey = [...workspaceKey(workspaceId), 'compact', id];
+  const compacting = useIsMutating({ mutationKey: compactionKey }) > 0;
+
+  const compact = useMutation({
+    mutationKey: compactionKey,
+    mutationFn: () => rpc.conversations.compact({ workspaceId, id }),
+    async onSuccess(result) {
+      if (result.status === 'compacted') {
+        await Promise.all([
+          queryClient.invalidateQueries(historyQuery),
+          queryClient.invalidateQueries({ queryKey: usageKey(workspaceId, id) }),
+        ]);
+      }
+    },
+  });
 
   const send = useMutation({
     async mutationFn(message: ComposerMessage) {
@@ -1082,6 +1115,8 @@ function ChatSession({ id }: { id: string }) {
   const centered =
     !startOverlay.visible && history.data?.length === 0 && !send.isPending && !reminder;
 
+  const busy = send.isPending || compacting;
+
   useComposerPlacement(chatBody, composer, centered);
 
   return (
@@ -1106,12 +1141,15 @@ function ChatSession({ id }: { id: string }) {
             id={id}
             conversation={conversation}
             input={input}
-            busy={send.isPending}
-            locked={send.isPending || savingModel}
+            busy={busy}
+            locked={busy || savingModel}
+            compacting={compacting}
+            compactDisabled={Boolean(reminder)}
             centered={centered}
             sendError={send.error}
             onDismissError={send.reset}
             onSend={message => send.mutateAsync(message)}
+            onCompact={() => compact.mutateAsync()}
           />
         </div>
       </div>

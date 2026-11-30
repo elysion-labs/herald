@@ -10,7 +10,13 @@ import { createMemoryAgentTools, streamerSource } from '@herald/memory-tool';
 import type { openMemoryLibrary } from '@herald/memory-tool';
 import { ORPCError } from '@orpc/server';
 
-import { reminderType, subscribeToReplies } from './conversation-messages.ts';
+import {
+  manualCompactionType,
+  readConversationUsage,
+  readManualCompaction,
+  reminderType,
+  subscribeToReplies,
+} from './conversation-messages.ts';
 import type { AgentSession, LiveTurn } from './conversation-messages.ts';
 import type { createSessionStore } from './index.ts';
 import { createLiveAgent } from './index.ts';
@@ -195,6 +201,10 @@ export function createConversationRuntime({
   }
 
   async function exclusive<T>(id: string, run: () => Promise<T>) {
+    if (running.has(id)) {
+      throw new ORPCError('CONFLICT', { message: '这个会话仍在运行' });
+    }
+
     running.add(id);
 
     try {
@@ -256,7 +266,7 @@ export function createConversationRuntime({
       },
     });
 
-    const agent = await createLiveAgent({
+    return createLiveAgent({
       store,
       agentDir,
       modelRuntime,
@@ -274,12 +284,14 @@ export function createConversationRuntime({
       context: [roomContext(conversation), memory.digest(eligible)].filter(Boolean).join('\n\n'),
       ...target,
     });
+  }
 
-    const notes = feedback.get(conversation.id);
+  async function injectFeedback(id: string, session: AgentSession) {
+    const notes = feedback.get(id);
 
     if (notes?.length) {
-      feedback.delete(conversation.id);
-      await agent.session.sendCustomMessage(
+      feedback.delete(id);
+      await session.sendCustomMessage(
         {
           customType: 'herald-feedback',
           display: false,
@@ -288,8 +300,6 @@ export function createConversationRuntime({
         { deliverAs: 'nextTurn' },
       );
     }
-
-    return agent;
   }
 
   return {
@@ -300,34 +310,57 @@ export function createConversationRuntime({
       feedback.set(id, [...(feedback.get(id) ?? []), note].slice(-20));
     },
     /**
-     * 上下文占用与累计用量：上下文按最近一条回复的输入（含缓存）加输出估算，
+     * 上下文取最近一次成功回复的用量或手动压缩后的估算，
      * 窗口取当前模型；累计 token 与费用汇总活动分支上的全部回复。
      */
     async usage(id: string) {
       getConversation(id);
       const session = store.open(id);
-
-      const replies = (session?.getBranch() ?? []).flatMap(entry =>
-        entry.type === 'message' && entry.message.role === 'assistant' ? [entry.message.usage] : [],
-      );
-
-      const totals = { input: 0, output: 0, cost: 0 };
-
-      for (const usage of replies) {
-        totals.input += usage.input + usage.cacheRead + usage.cacheWrite;
-        totals.output += usage.output;
-        totals.cost += usage.cost.total;
-      }
-
-      const last = replies.at(-1);
+      const usage = readConversationUsage(session?.getBranch() ?? []);
       const { model } = await currentModel(id).catch(() => ({ model: undefined }));
 
       return {
-        ...totals,
-        contextTokens: last ? last.input + last.cacheRead + last.cacheWrite + last.output : 0,
+        ...usage,
         contextWindow: model?.contextWindow ?? null,
         model: model ? { provider: model.provider, name: model.name } : null,
       };
+    },
+    async compact(id: string) {
+      const conversation = getConversation(id);
+
+      return exclusive(id, async () => {
+        const leaf = store.open(id)?.getBranch().at(-1);
+
+        if (!leaf || leaf.type === 'compaction' || readManualCompaction(leaf)) {
+          return { status: 'nothing-to-compact' } as const;
+        }
+
+        const { session } = await startAgent(conversation, undefined, []);
+
+        try {
+          const result = await session.compact();
+          session.sessionManager.appendCustomEntry(manualCompactionType, {
+            tokensBefore: result.tokensBefore,
+            tokensAfter: result.estimatedTokensAfter,
+          });
+
+          return { status: 'compacted' } as const;
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            ['Nothing to compact (session too small)', 'Already compacted'].includes(error.message)
+          ) {
+            return { status: 'nothing-to-compact' } as const;
+          }
+
+          throw new ORPCError('BAD_GATEWAY', {
+            message: '压缩会话失败，请检查模型设置后重试',
+            cause: error,
+          });
+        } finally {
+          session.dispose();
+        }
+      });
     },
     async send(
       id: string,
@@ -336,10 +369,6 @@ export function createConversationRuntime({
       publish: (turns: LiveTurn[]) => void,
     ) {
       const conversation = getConversation(id);
-
-      if (running.has(id)) {
-        throw new ORPCError('CONFLICT', { message: '这个会话仍在运行' });
-      }
 
       await exclusive(id, async () => {
         const voice = freshVoice(conversation);
@@ -352,6 +381,7 @@ export function createConversationRuntime({
         const finish = trackReplies(session, publish);
 
         try {
+          await injectFeedback(id, session);
           const fresh = readDanmaku(id);
 
           if (fresh?.count) {
@@ -400,10 +430,6 @@ export function createConversationRuntime({
     ) {
       const conversation = getConversation(id);
 
-      if (running.has(id)) {
-        throw new ORPCError('CONFLICT', { message: '这个会话仍在运行' });
-      }
-
       return exclusive(id, async () => {
         let suggested = false;
         const voice = freshVoice(conversation);
@@ -427,6 +453,7 @@ export function createConversationRuntime({
         let delivered = false;
 
         try {
+          await injectFeedback(id, session);
           await appendVoice(session, voice);
           await session.sendCustomMessage(
             {
