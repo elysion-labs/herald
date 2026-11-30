@@ -26,8 +26,15 @@ describe('voice intent', () => {
     expect(shouldResumeVoice(undefined, undefined, idle)).toBe(false);
   });
 
+  it('never starts automatically before going live', () => {
+    const hidden = { ...idle, visible: false };
+
+    expect(shouldResumeVoice('on', undefined, idle)).toBe(false);
+    expect(shouldResumeVoice('on', hidden, idle)).toBe(false);
+    expect(shouldResumeVoice(undefined, hidden, idle)).toBe(false);
+  });
+
   it('restores after reopening or switching to a workspace with a saved choice', () => {
-    expect(shouldResumeVoice('on', undefined, idle)).toBe(true);
     expect(shouldResumeVoice('on', undefined, { ...live, visible: false })).toBe(true);
     expect(shouldResumeVoice(undefined, undefined, live)).toBe(true);
   });
