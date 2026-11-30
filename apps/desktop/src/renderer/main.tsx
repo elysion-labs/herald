@@ -1064,7 +1064,10 @@ function useComposerPlacement(
 
     const update = () => {
       const bounds = overlay.getBoundingClientRect();
-      const clearance = `${Math.ceil(bounds.height) + 12}px`;
+      // 语音字幕浮在输入框上方，留白要一起算上，否则会挡住最后的消息和「回到底部」按钮。
+      const caption = overlay.querySelector<HTMLElement>('[data-voice-caption]');
+      const top = Math.min(bounds.top, caption?.getBoundingClientRect().top ?? bounds.top);
+      const clearance = `${Math.ceil(bounds.bottom - top) + 12}px`;
 
       viewport.style.setProperty('--composer-clearance', centered ? '0px' : clearance);
 
@@ -1079,18 +1082,33 @@ function useComposerPlacement(
     // update 会改变被观察元素的布局，放到下一帧执行，避免 ResizeObserver 循环告警。
     let frame = 0;
 
-    const observer = new ResizeObserver(() => {
+    const schedule = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(update);
+    };
+
+    const observer = new ResizeObserver(schedule);
+
+    // 字幕随识别结果出现、消失和换行，单靠输入框的尺寸变化感知不到。
+    const captions = new MutationObserver(() => {
+      const caption = overlay.querySelector<HTMLElement>('[data-voice-caption]');
+
+      if (caption) {
+        observer.observe(caption);
+      }
+
+      schedule();
     });
 
     observer.observe(viewport);
     observer.observe(overlay);
+    captions.observe(overlay, { childList: true, subtree: true });
     update();
 
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      captions.disconnect();
       stage?.style.removeProperty('--conversation-float-top');
       stage?.style.removeProperty('--conversation-composer-clearance');
     };

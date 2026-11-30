@@ -342,8 +342,11 @@ function VoiceCaption({ voice }: { voice: ReturnType<typeof useVoiceCapture> }) 
   }
 
   return (
-    <div className="bg-popover text-popover-foreground border-border pointer-events-auto absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex min-w-0 items-start gap-2 rounded-xl border px-3 py-2 text-sm shadow-sm">
-      <Mic className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+    <div
+      data-voice-caption
+      className="bg-popover text-popover-foreground border-border pointer-events-auto absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm shadow-sm"
+    >
+      <Mic className="size-4 shrink-0" aria-hidden="true" />
       <p className="min-w-0 flex-1 wrap-break-word" role="status">
         {caption}
       </p>
