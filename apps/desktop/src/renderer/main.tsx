@@ -22,7 +22,9 @@ import {
 } from '@tanstack/react-router';
 import Lightbulb from 'kubai-icons-react/icons/lightbulb';
 import Messages from 'kubai-icons-react/icons/messages';
+import Moon from 'kubai-icons-react/icons/moon';
 import SkillsIcon from 'kubai-icons-react/icons/sparkles';
+import Sun from 'kubai-icons-react/icons/sun';
 import Tv from 'kubai-icons-react/icons/tv';
 import {
   ArrowLeft,
@@ -99,6 +101,7 @@ import type { LiveReminder } from './reminders.tsx';
 import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
+import { keepSubscribed } from './subscription.ts';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
 import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import { VersionInfo } from './version-info.tsx';
@@ -360,7 +363,73 @@ function Topbar({
       </div>
       <WindowNav />
       <ConversationTitle tab={tab} />
+      <ThemeToggle />
     </header>
+  );
+}
+
+function ThemeToggle() {
+  const [nativeDark, setNativeDark] = useState<boolean>();
+  const dark = nativeDark ?? initialDark;
+
+  const saveTheme = useMutation({
+    mutationFn: (theme: 'light' | 'dark') => rpc.settings.saveTheme(theme),
+    onSuccess: setNativeDark,
+  });
+
+  useLayoutEffect(() => {
+    applyTheme(dark);
+  }, [dark]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void keepSubscribed({
+      signal,
+      async run(connected) {
+        const updates = await rpc.settings.watchTheme(undefined, { signal });
+        connected();
+
+        for await (const dark of updates) {
+          setNativeDark(dark);
+        }
+      },
+      onConnected: () => undefined,
+      onDisconnected: error => console.error('主题订阅失败', error),
+    });
+
+    return () => controller.abort();
+  }, []);
+
+  const label = dark ? '切换为浅色主题' : '切换为深色主题';
+  const Icon = dark ? Sun : Moon;
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground ml-auto rounded-lg"
+        aria-label={label}
+        title={label}
+        disabled={nativeDark === undefined || saveTheme.isPending}
+        onClick={() => saveTheme.mutate(dark ? 'light' : 'dark')}
+      >
+        <Icon
+          className="size-[22px]"
+          color={dark ? kubaiMixed.sun : kubaiMixed.moon}
+          trigger="parent"
+          aria-hidden="true"
+        />
+      </Button>
+      {saveTheme.isError && (
+        <span className="sr-only" role="alert">
+          无法保存主题：{saveTheme.error.message}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -1329,10 +1398,9 @@ if (!root) {
   throw new Error('Missing application root');
 }
 
-const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
-const applyTheme = () => document.documentElement.classList.toggle('dark', darkScheme.matches);
-applyTheme();
-darkScheme.addEventListener('change', applyTheme);
+const initialDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+const applyTheme = (dark: boolean) => document.documentElement.classList.toggle('dark', dark);
+applyTheme(initialDark);
 
 createRoot(root).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

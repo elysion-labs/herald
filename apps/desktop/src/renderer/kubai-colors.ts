@@ -11,4 +11,6 @@ export const kubaiMixed = {
   sparkles: '#8B5CF6',
   messages: '#8B5CF6',
   globe: '#3B82F6',
+  sun: '#EAB308',
+  moon: '#3B82F6',
 };

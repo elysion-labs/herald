@@ -10,7 +10,7 @@ import {
 } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
-import { shell } from 'electron';
+import { nativeTheme, shell } from 'electron';
 import type { BrowserWindow } from 'electron';
 import { valid } from 'semver';
 import { z } from 'zod';
@@ -28,6 +28,7 @@ import {
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import { voiceChunkSize, voiceSettings } from '../shared/voice-settings.ts';
+import { themeSource } from './app-settings.ts';
 import { exportAssistantSettings, readAssistantSettingsImport } from './assistant-settings-file.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
@@ -393,6 +394,24 @@ export function createRouter(
       cancel: os.input(voiceToken).handler(({ input }) => voice.cancel(input.token)),
     },
     settings: {
+      watchTheme: os.handler(async function* ({ signal }) {
+        const updates = on(nativeTheme, 'updated', { signal });
+
+        try {
+          yield nativeTheme.shouldUseDarkColors;
+
+          for await (const _ of updates) {
+            yield nativeTheme.shouldUseDarkColors;
+          }
+        } finally {
+          await updates.return?.();
+        }
+      }),
+      saveTheme: os.input(themeSource).handler(({ input }) => {
+        nativeTheme.themeSource = settings.saveTheme(input);
+
+        return nativeTheme.shouldUseDarkColors;
+      }),
       voice: os.handler(() => settings.voice()),
       saveVoice: os
         .input(voiceSettings.partial())

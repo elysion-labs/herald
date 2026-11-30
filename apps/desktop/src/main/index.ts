@@ -33,6 +33,7 @@ async function start() {
 
   const directory = app.getPath('userData');
   const workspaces = openWorkspaces(directory);
+  nativeTheme.themeSource = workspaces.settings.theme();
   const updates = createUpdateChecker(desktopVersion, workspaces.settings);
   const voiceModels = createVoiceModels(directory);
   app.once('before-quit', () => workspaces.dispose());
