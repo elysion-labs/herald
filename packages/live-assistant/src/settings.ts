@@ -9,6 +9,15 @@ const periodicMinutes = z.number().int().min(1).max(60);
 const viewerCooldownMinutes = z.number().int().min(1).max(240).default(10);
 const periodicMinMessages = z.number().int().min(1).max(500).default(3);
 const giftValue = z.number().min(0).max(100_000);
+
+/**
+ * 礼物答谢的合并节奏：普通互动从第一条起等这么久再合并成一轮提醒。
+ * 醒目留言、上舰和大额礼物另有固定的 2 秒快速通道，不受这里影响。
+ */
+export const giftPaceWindows = { fast: 3000, balanced: 8000, calm: 20_000 } as const;
+
+export const giftPaces = ['fast', 'balanced', 'calm'] as const;
+const giftPace = z.enum(giftPaces).default('balanced');
 /** 0 表示不按这项筛选。 */
 const badgeLevel = z.number().int().min(0).max(40);
 const payLevel = z.number().int().min(0).max(80);
@@ -23,8 +32,14 @@ export const assistantSettings = z.object({
   periodic: z.object({ enabled, minutes: periodicMinutes, minMessages: periodicMinMessages }),
   /** 礼物、醒目留言、上舰答谢：礼物达到金额（元）才提醒。 */
   gifts: z
-    .object({ enabled, minValue: giftValue, superChat: z.boolean(), guard: z.boolean() })
-    .default({ enabled: true, minValue: 10, superChat: true, guard: true }),
+    .object({
+      enabled,
+      minValue: giftValue,
+      superChat: z.boolean(),
+      guard: z.boolean(),
+      pace: giftPace,
+    })
+    .default({ enabled: true, minValue: 10, superChat: true, guard: true, pace: 'balanced' }),
   /** 进场分析：满足任一条件的观众进场时，判断是否值得互动。 */
   entry: z
     .object({
@@ -72,7 +87,7 @@ export const defaultAssistantSettings: AssistantSettings = {
   periodic: { enabled: false, minutes: 5, minMessages: 3 },
   liveStart: { enabled: true },
   liveEnd: { enabled: true },
-  gifts: { enabled: true, minValue: 10, superChat: true, guard: true },
+  gifts: { enabled: true, minValue: 10, superChat: true, guard: true, pace: 'balanced' },
   entry: { enabled: true, withMemory: true, guard: true, minBadgeLevel: 20, minPayLevel: 30 },
   welcome: { enabled: false },
   heat: {

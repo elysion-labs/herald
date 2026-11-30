@@ -14,6 +14,7 @@ import {
   mergeGiftActivity,
 } from './interactions.ts';
 import type { GiftActivity } from './interactions.ts';
+import { giftPaceWindows } from './settings.ts';
 import type { AssistantSettings, EntryViewer, ReminderTrigger } from './settings.ts';
 
 /** 调度需要的弹幕字段。 */
@@ -95,7 +96,6 @@ interface WorkspaceState {
 }
 
 const tickInterval = 5000;
-const giftWindow = 8000;
 const priorityGiftWindow = 2000;
 /** 主播最后一次输入后这么久内，非紧急提醒先暂存。 */
 const typingHold = 8000;
@@ -404,6 +404,7 @@ export function createLiveAssistant<Turns>(host: AssistantHost<Turns>) {
 
   function queueGift(activity: GiftActivity) {
     const now = Date.now();
+    const giftWindow = giftPaceWindows[host.settings().gifts.pace];
     state.gifts ??= {
       items: new Map(),
       eventKeys: new Set(),

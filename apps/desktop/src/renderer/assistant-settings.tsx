@@ -1,4 +1,5 @@
 import type { LiveCapability, LivePlatformInfo } from '@herald/live';
+import { giftPaces } from '@herald/live-assistant/settings';
 import type { AssistantSettings } from '@herald/live-assistant/settings';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -6,6 +7,14 @@ import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
 import { useRooms } from './live-status.tsx';
@@ -152,6 +161,7 @@ function RuleRow({
 }
 
 type Settings = AssistantSettings;
+type GiftPace = Settings['gifts']['pace'];
 type Save = (input: Partial<Settings>) => void;
 
 /** 规则下面的子项：标题在左、开关或数字在右，略微缩进表示从属关系。 */
@@ -182,6 +192,15 @@ interface InteractionSettingsProps {
   save: Save;
   platforms: readonly LivePlatformInfo[];
 }
+
+const giftPaceLabels: Record<GiftPace, string> = { fast: '及时', balanced: '均衡', calm: '省心' };
+
+/** 说明里写清每档的等待时间和持续刷礼物时的提醒上限，方便主播取舍。 */
+const giftPaceHints: Record<GiftPace, string> = {
+  fast: '等 3 秒合并，持续刷礼物时每分钟最多约 20 次提醒',
+  balanced: '等 8 秒合并，持续刷礼物时每分钟最多约 8 次提醒',
+  calm: '等 20 秒合并，持续刷礼物时每分钟最多约 3 次提醒',
+};
 
 function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSettingsProps) {
   const thanks = platformAvailability(
@@ -216,6 +235,36 @@ function GiftSettings({ settings: { gifts }, save, platforms }: InteractionSetti
           disabled={!gifts.enabled || gift.disabled}
           onCommit={minValue => save({ gifts: { ...gifts, minValue } })}
         />
+      </SubField>
+      <SubField id="rule-gifts-pace" label="答谢节奏" notice={giftPaceHints[gifts.pace]}>
+        <Select
+          value={gifts.pace}
+          disabled={!gifts.enabled || thanks.disabled}
+          onValueChange={value => {
+            const pace = giftPaces.find(item => item === value);
+
+            if (pace) {
+              save({ gifts: { ...gifts, pace } });
+            }
+          }}
+        >
+          <SelectTrigger
+            id="rule-gifts-pace"
+            className="w-24"
+            aria-describedby="rule-gifts-pace-capability"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="end">
+            <SelectGroup>
+              {giftPaces.map(pace => (
+                <SelectItem key={pace} value={pace}>
+                  {giftPaceLabels[pace]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </SubField>
       <SubField id="rule-gifts-sc" label="醒目留言" notice={superChat.notice}>
         <Switch

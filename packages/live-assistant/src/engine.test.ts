@@ -517,3 +517,39 @@ it('熟客提醒被全局冷却拦下时不进入观众冷却', async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(remind).toHaveBeenCalledTimes(2);
 });
+
+it('按答谢节奏设置调整普通礼物的合并窗口', async () => {
+  vi.useFakeTimers();
+
+  const fast = setup('fast', {
+    settings: () => ({
+      ...defaultAssistantSettings,
+      gifts: { ...defaultAssistantSettings.gifts, pace: 'fast' },
+    }),
+  });
+
+  const calm = setup('calm', {
+    settings: () => ({
+      ...defaultAssistantSettings,
+      gifts: { ...defaultAssistantSettings.gifts, pace: 'calm' },
+    }),
+  });
+
+  try {
+    fast.sendGift('42');
+    calm.sendGift('42');
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fast.remind).toHaveBeenCalledTimes(1);
+    expect(calm.remind).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(16_999);
+    expect(calm.remind).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calm.remind).toHaveBeenCalledTimes(1);
+  } finally {
+    fast.assistant.dispose();
+    calm.assistant.dispose();
+    vi.useRealTimers();
+  }
+});
