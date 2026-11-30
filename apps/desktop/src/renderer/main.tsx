@@ -1060,8 +1060,6 @@ function useComposerPlacement(
       return;
     }
 
-    const stage = viewport.closest<HTMLElement>('.stage');
-
     const update = () => {
       const bounds = overlay.getBoundingClientRect();
       // 语音字幕浮在输入框上方，留白要一起算上，否则会挡住最后的消息和「回到底部」按钮。
@@ -1070,17 +1068,6 @@ function useComposerPlacement(
       const clearance = `${Math.ceil(bounds.bottom - top) + 12}px`;
 
       viewport.style.setProperty('--composer-clearance', centered ? '0px' : clearance);
-
-      if (centered && stage) {
-        const bottom = Math.ceil(bounds.bottom - stage.getBoundingClientRect().top);
-        stage.style.setProperty('--conversation-float-top', `${bottom + 12}px`);
-      } else {
-        // 浏览器浮窗只避开输入框本身；字幕是临时的，算进去会让浮窗随字幕被顶高、拖不到下面。
-        stage?.style.setProperty(
-          '--conversation-composer-clearance',
-          `${Math.ceil(bounds.height) + 12}px`,
-        );
-      }
     };
 
     // update 会改变被观察元素的布局，放到下一帧执行，避免 ResizeObserver 循环告警。
@@ -1113,8 +1100,6 @@ function useComposerPlacement(
       cancelAnimationFrame(frame);
       observer.disconnect();
       captions.disconnect();
-      stage?.style.removeProperty('--conversation-float-top');
-      stage?.style.removeProperty('--conversation-composer-clearance');
     };
   }, [body, composer, centered]);
 }

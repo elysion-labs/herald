@@ -491,9 +491,8 @@ a:focus-visible {
 .browser-float-area {
   position: absolute;
   z-index: 5;
-  /* 顶部只留出浮窗标题栏（悬停时出现在浮窗上方）的高度。 */
-  inset: max(44px, var(--conversation-float-top, 0px)) 14px
-    var(--conversation-composer-clearance, 14px);
+  /* 顶部只留出浮窗标题栏（悬停时出现在浮窗上方）的高度；不避让输入框，浮窗可以拖到内容区任意位置。 */
+  inset: 44px 14px 14px;
   pointer-events: none;
 }
 .browser-float {
