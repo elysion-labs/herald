@@ -89,6 +89,7 @@ import { rpc } from './rpc.ts';
 import { filterSessions, SessionList, sessionSearch } from './session-list.tsx';
 import { SettingsPage, settingsSearch } from './settings-page.tsx';
 import { SuggestionLines, SuggestionPanel } from './suggestion-panel.tsx';
+import { TodoPanel, TodoToggle } from './todo-panel.tsx';
 import {
   conversationsKey,
   useConversations,
@@ -159,12 +160,16 @@ function useCreateConversation() {
 interface Shell {
   danmakuOpen: boolean;
   setDanmakuOpen: (open: boolean) => void;
+  todosOpen: boolean;
+  setTodosOpen: (open: boolean) => void;
   openLogin: (platform: LivePlatform, trigger: HTMLButtonElement) => void;
 }
 
 const shellContext = createContext<Shell>({
   danmakuOpen: true,
   setDanmakuOpen: () => undefined,
+  todosOpen: false,
+  setTodosOpen: () => undefined,
   openLogin: () => undefined,
 });
 
@@ -175,6 +180,7 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
   const [listOpen, setListOpen] = useStoredFlag('herald-list-open', true);
   const [browserOpen, setBrowserOpen] = useStoredFlag('herald-browser-open', false);
   const [danmakuOpen, setDanmakuOpen] = useStoredFlag('herald-live-danmaku-open', true);
+  const [todosOpen, setTodosOpen] = useStoredFlag('herald-live-todos-open', false);
 
   const [login, setLogin] = useState<{
     platform: LivePlatform;
@@ -185,6 +191,8 @@ function WorkspaceShell({ switcher }: { switcher: React.ReactNode }) {
   const shell: Shell = {
     danmakuOpen,
     setDanmakuOpen,
+    todosOpen,
+    setTodosOpen,
     openLogin: (platform, trigger) => setLogin({ platform, trigger, open: true }),
   };
 
@@ -329,6 +337,12 @@ function Topbar({
   );
 }
 
+function LiveTodosToggle() {
+  const { todosOpen, setTodosOpen } = useContext(shellContext);
+
+  return <TodoToggle open={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />;
+}
+
 function ConversationTitle({ tab }: { tab: DesktopTab }) {
   const conversation = useCurrentConversation();
 
@@ -342,7 +356,12 @@ function ConversationTitle({ tab }: { tab: DesktopTab }) {
         <PlatformIcons platforms={conversation.livePlatforms} size={16} />
       )}
       <h1 className="truncate text-sm font-medium">{conversation.title}</h1>
-      {conversation.mode === 'assistant' && <LiveControl conversation={conversation} />}
+      {conversation.mode === 'assistant' && (
+        <>
+          <LiveControl conversation={conversation} />
+          <LiveTodosToggle />
+        </>
+      )}
     </div>
   );
 }
@@ -401,7 +420,7 @@ function useAnimatedCollapse(open: boolean, setOpen: (open: boolean) => void) {
 }
 
 function LivePage() {
-  const { danmakuOpen, setDanmakuOpen } = useContext(shellContext);
+  const { danmakuOpen, setDanmakuOpen, todosOpen, setTodosOpen } = useContext(shellContext);
   const danmaku = useAnimatedCollapse(danmakuOpen, setDanmakuOpen);
   const query = useConversations();
   const conversation = query.data?.find(item => item.mode === 'assistant');
@@ -425,7 +444,10 @@ function LivePage() {
         id="herald-live"
       >
         <ResizablePanel id="conversation" minSize="300px">
-          <ConversationBody conversation={conversation} showDanmakuToggle />
+          <div className="relative h-full">
+            <ConversationBody conversation={conversation} showDanmakuToggle />
+            {todosOpen && <TodoPanel onClose={() => setTodosOpen(false)} />}
+          </div>
         </ResizablePanel>
         <ResizableHandle className="workbench-divider" aria-label="调整直播建议宽度" />
         <ResizablePanel id="suggestions" defaultSize="320px" minSize="260px" maxSize="40%">

@@ -1431,3 +1431,55 @@ svg.lucide-chevron-down {
     transition-duration: 0.01ms !important;
   }
 }
+.todo-float {
+  position: absolute;
+  z-index: 4;
+  top: 44px;
+  right: 12px;
+  display: grid;
+  width: min(300px, calc(100% - 24px));
+  max-height: min(420px, calc(100% - 120px));
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 10%, transparent);
+  animation: fade-up 160ms var(--ease-out) both;
+}
+.todo-item {
+  display: grid;
+  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.todo-item:hover {
+  background: color-mix(in srgb, var(--secondary) 60%, transparent);
+}
+.todo-check {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  outline: none;
+}
+.todo-check:hover,
+.todo-check:focus-visible {
+  color: var(--foreground);
+}
+.todo-check:focus-visible {
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.todo-check svg {
+  width: 16px;
+  height: 16px;
+}
+.todo-item[data-done] .todo-fact {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
