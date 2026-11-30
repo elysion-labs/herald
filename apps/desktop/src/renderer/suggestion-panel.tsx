@@ -64,17 +64,16 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
-/** 话题来源：在工作台内置浏览器打开，主播可以核对热榜、视频或新闻原文。 */
+/** 话题来源：在系统默认浏览器打开，不占用直播用的内置浏览器。 */
 function SourceLink({ url, label }: { url: string; label?: string }) {
-  const { id: workspaceId } = useWorkspace();
   const text = label ?? new URL(url).hostname;
 
   return (
     <button
       type="button"
-      className="text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-1 justify-self-start text-left text-xs font-medium underline-offset-2 hover:underline"
+      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex min-w-0 items-center gap-1 justify-self-start rounded-sm text-left text-xs font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2"
       title={url}
-      onClick={() => void rpc.browser.openTab({ workspaceId, url })}
+      onClick={() => void rpc.app.openExternal(url).catch(() => undefined)}
     >
       <span className="truncate">{text}</span>
       <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
