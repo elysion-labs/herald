@@ -13,4 +13,5 @@ export const kubaiMixed = {
   globe: '#3B82F6',
   sun: '#EAB308',
   moon: '#3B82F6',
+  info: '#8C959F',
 };
