@@ -273,6 +273,14 @@ export function createRouter(
       watchSettings: os
         .input(workspaceInput)
         .handler(({ input, signal }) => get(input.workspaceId).watchAssistantSettings(signal)),
+      settingsChangeStatus: os
+        .input(workspaceInput.extend({ changeId: z.uuid() }))
+        .handler(({ input }) =>
+          get(input.workspaceId).assistantSettingsChangeStatus(input.changeId),
+        ),
+      undoSettingsChange: os
+        .input(workspaceInput.extend({ changeId: z.uuid() }))
+        .handler(({ input }) => get(input.workspaceId).undoAssistantSettingsChange(input.changeId)),
       saveSettings: os
         .input(workspaceInput.extend({ settings: assistantSettingsUpdate }))
         .handler(({ input }) => get(input.workspaceId).saveAssistantSettings(input.settings)),

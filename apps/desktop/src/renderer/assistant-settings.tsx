@@ -600,12 +600,16 @@ function AssistantSettingsCard({
           onCheckedChange={enabled => save({ keywords: { enabled } })}
         />
         <Input
-          key={keywords.words.join(',')}
+          key={JSON.stringify(keywords.words)}
           aria-label="关注词"
           placeholder="例如：抽奖，上舰，下播"
           disabled={!keywords.enabled || danmaku.disabled}
           defaultValue={keywords.words.join('，')}
           onBlur={event => {
+            if (event.target.value === keywords.words.join('，')) {
+              return;
+            }
+
             const words = [
               ...new Set(
                 event.target.value

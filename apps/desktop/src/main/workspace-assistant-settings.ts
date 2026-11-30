@@ -5,6 +5,7 @@ import {
   defaultAssistantSettings,
   diffAssistantSettings,
   mergeAssistantSettings,
+  revertAssistantSettings,
 } from '@herald/live-assistant/settings';
 import type { AssistantSettings, AssistantSettingsUpdate } from '@herald/live-assistant/settings';
 import { ORPCError } from '@orpc/server';
@@ -28,6 +29,24 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
 
   function writeSettings(assistant: AssistantSettings) {
     db.update(workspaces).set({ assistant }).where(inWorkspace).run();
+  }
+
+  function findChange(id: string) {
+    const change = db
+      .select({
+        changes: assistantSettingsChanges.changes,
+        undone: assistantSettingsChanges.undone,
+      })
+      .from(assistantSettingsChanges)
+      .innerJoin(conversations, eq(conversations.id, assistantSettingsChanges.conversationId))
+      .where(and(eq(assistantSettingsChanges.id, id), eq(conversations.workspaceId, workspaceId)))
+      .get();
+
+    if (!change) {
+      throw new ORPCError('NOT_FOUND', { message: '找不到这次直播助手设置修改' });
+    }
+
+    return change;
   }
 
   return {
@@ -72,6 +91,32 @@ export function openWorkspaceAssistantSettings(db: Database, workspaceId: string
       events.emit('change');
 
       return { changeId, changes };
+    },
+    assistantSettingsChangeStatus(id: string) {
+      return { undone: findChange(id).undone };
+    },
+    undoAssistantSettingsChange(id: string) {
+      const change = findChange(id);
+
+      if (change.undone) {
+        return { undone: true, overwritten: [] };
+      }
+
+      const { settings, overwritten } = revertAssistantSettings(
+        getAssistantSettings(),
+        change.changes,
+      );
+
+      db.transaction(() => {
+        writeSettings(settings);
+        db.update(assistantSettingsChanges)
+          .set({ undone: true })
+          .where(eq(assistantSettingsChanges.id, id))
+          .run();
+      });
+      events.emit('change');
+
+      return { undone: true, overwritten };
     },
     async *watchAssistantSettings(signal?: AbortSignal) {
       const stream = on(events, 'change', { signal });

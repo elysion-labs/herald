@@ -207,18 +207,27 @@ export function mergeAssistantSettings(
   return assistantSettings.parse({ ...current, ...Object.fromEntries(groups) });
 }
 
-type AssistantSettingValue = boolean | number | string | string[];
+const assistantSettingValue = z.union([z.boolean(), z.number(), z.string(), z.array(z.string())]);
 
-export interface AssistantSettingChange {
-  field: AssistantSettingField;
-  before: AssistantSettingValue;
-  after: AssistantSettingValue;
-}
+const assistantSettingChange = z.object({
+  field: z.enum(settingFields),
+  before: assistantSettingValue,
+  after: assistantSettingValue,
+});
+
+export const assistantSettingsChangeResult = z.object({
+  changeId: z.uuid(),
+  changes: z.array(assistantSettingChange).min(1),
+});
+
+export type AssistantSettingChange = z.infer<typeof assistantSettingChange>;
+
+export type AssistantSettingsChangeResult = z.infer<typeof assistantSettingsChangeResult>;
 
 function settingValue(
   settings: AssistantSettings,
   field: AssistantSettingField,
-): AssistantSettingValue {
+): AssistantSettingChange['before'] {
   if (field === 'cooldownSeconds') {
     return settings.cooldownSeconds;
   }
@@ -242,6 +251,32 @@ export function diffAssistantSettings(
       ? []
       : [{ field, before: previous, after: next }];
   });
+}
+
+export function revertAssistantSettings(
+  current: AssistantSettings,
+  changes: readonly AssistantSettingChange[],
+) {
+  const patch: Record<string, unknown> = {};
+  const groups: Record<string, Record<string, unknown>> = {};
+  const overwritten: AssistantSettingField[] = [];
+
+  for (const { field, before, after } of changes) {
+    if (JSON.stringify(settingValue(current, field)) !== JSON.stringify(after)) {
+      overwritten.push(field);
+    }
+
+    const [group, key] = field.split('.');
+
+    if (key) {
+      groups[group] ??= {};
+      groups[group][key] = before;
+    } else {
+      patch[group] = before;
+    }
+  }
+
+  return { settings: mergeAssistantSettings(current, { ...patch, ...groups }), overwritten };
 }
 
 const assistantSettingsFileHeader = {

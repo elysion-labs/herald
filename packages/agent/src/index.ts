@@ -253,3 +253,5 @@ export { canRename, createConversationRuntime } from './conversation-runtime.ts'
 export type { AgentRunEnd, AgentTools } from './conversation-runtime.ts';
 
 export { readConversationHistory } from './conversation-messages.ts';
+
+export type { ConversationTrace } from './conversation-messages.ts';

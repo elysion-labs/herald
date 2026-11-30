@@ -6,6 +6,7 @@ import {
   diffAssistantSettings,
   mergeAssistantSettings,
   parseAssistantSettingsFile,
+  revertAssistantSettings,
 } from './settings.ts';
 
 describe('直播助手设置文件', () => {
@@ -95,5 +96,33 @@ describe('直播助手设置变更', () => {
       { field: 'gifts.enabled', before: true, after: false },
       { field: 'cooldownSeconds', before: 60, after: 180 },
     ]);
+  });
+
+  it('只恢复本次调整涉及的字段，指出会覆盖的后续改动', () => {
+    const before = mergeAssistantSettings(defaultAssistantSettings, {
+      keywords: { words: ['上舰'] },
+    });
+
+    const after = mergeAssistantSettings(before, {
+      gifts: { enabled: false },
+      keywords: { words: [] },
+      cooldownSeconds: 120,
+    });
+
+    const current = mergeAssistantSettings(after, {
+      gifts: { pace: 'calm' },
+      keywords: { enabled: true, words: ['抽奖'] },
+      cooldownSeconds: 180,
+    });
+
+    const reverted = revertAssistantSettings(current, diffAssistantSettings(before, after));
+
+    expect(reverted).toEqual({
+      settings: mergeAssistantSettings(before, {
+        gifts: { pace: 'calm' },
+        keywords: { enabled: true },
+      }),
+      overwritten: ['keywords.words', 'cooldownSeconds'],
+    });
   });
 });

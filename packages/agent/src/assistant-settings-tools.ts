@@ -22,6 +22,8 @@ export interface AssistantSettingsAccess {
   };
 }
 
+export const updateAssistantSettingsToolName = 'update_assistant_settings';
+
 const { properties, additionalProperties } = assistantSettingsUpdate.toJSONSchema({
   io: 'input',
   target: 'draft-07',
@@ -45,7 +47,7 @@ export function createAssistantSettingsTools(
       },
     }),
     defineTool({
-      name: 'update_assistant_settings',
+      name: updateAssistantSettingsToolName,
       label: '更新直播助手设置',
       description:
         '只在主播明确要求时修改当前工作区的直播助手设置。只提交要修改的字段，嵌套设置按子项更新。修改后简短告知主播改了什么。',

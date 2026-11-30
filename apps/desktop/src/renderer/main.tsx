@@ -62,6 +62,7 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { attachmentPattern } from '../shared/attachments.ts';
 import { LiveControl, StartLiveOverlay } from './assistant-mode.tsx';
 import type { Conversation } from './assistant-mode.tsx';
+import { AssistantSettingsChangeCard } from './assistant-settings-change-card.tsx';
 import { BrowserPane } from './browser-pane.tsx';
 import { AttachmentChip, ChatComposer } from './chat-composer.tsx';
 import type { ComposerMessage } from './chat-composer.tsx';
@@ -750,6 +751,10 @@ function UserTurn({
 
 type AssistantSegment =
   | { kind: 'trace'; traces: ChatTrace[] }
+  | {
+      kind: 'settings-change';
+      change: NonNullable<Extract<ChatTrace, { kind: 'tool' }>['settingsChange']>;
+    }
   | { kind: 'suggestion'; inputs: string[] }
   | { kind: 'text'; text: string };
 
@@ -764,7 +769,9 @@ function assistantSegments(turns: readonly ChatTurnData[]) {
     for (const trace of turn.traces) {
       const last = segments.at(-1);
 
-      if (trace.kind === 'tool' && trace.name === suggestToolName) {
+      if (trace.kind === 'tool' && trace.settingsChange) {
+        segments.push({ kind: 'settings-change', change: trace.settingsChange });
+      } else if (trace.kind === 'tool' && trace.name === suggestToolName) {
         if (last?.kind === 'suggestion') {
           last.inputs.push(trace.input);
         } else {
@@ -816,6 +823,12 @@ function AssistantTurn({
 
           if (segment.kind === 'suggestion') {
             return <SuggestionSegment key={index} inputs={segment.inputs} />;
+          }
+
+          if (segment.kind === 'settings-change') {
+            return (
+              <AssistantSettingsChangeCard key={segment.change.changeId} change={segment.change} />
+            );
           }
 
           return <ChatMarkdown key={index} content={segment.text} streaming={live} />;
