@@ -144,11 +144,21 @@ export function useBrowserWindow() {
       }
     }
 
-    const observer = new ResizeObserver(measure);
+    // 尺寸变化会触发重新渲染并改变布局，放到下一帧更新，避免 ResizeObserver 循环告警。
+    let frame = 0;
+
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+
     observer.observe(node);
     measure();
 
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
 
   function save(next: Layout) {

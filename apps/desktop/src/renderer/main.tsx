@@ -1017,12 +1017,20 @@ function useComposerPlacement(
       }
     };
 
-    const observer = new ResizeObserver(update);
+    // update 会改变被观察元素的布局，放到下一帧执行，避免 ResizeObserver 循环告警。
+    let frame = 0;
+
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    });
+
     observer.observe(viewport);
     observer.observe(overlay);
     update();
 
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
       stage?.style.removeProperty('--conversation-float-top');
       stage?.style.removeProperty('--conversation-composer-clearance');
