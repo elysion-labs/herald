@@ -54,7 +54,7 @@ function setup() {
         model: { provider: 'test' },
       } as never),
     agentSettings: () => ({}),
-    memory: {} as never,
+    memory: { digest: () => undefined } as never,
     danmaku: {} as never,
     platforms: () => ['bilibili'],
     room: () => undefined,

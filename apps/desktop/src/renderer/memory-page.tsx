@@ -6,7 +6,17 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import Globe from 'kubai-icons-react/icons/globe';
-import { ChevronRight, Plus, Quote, Search, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  Plus,
+  Quote,
+  RotateCcw,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { useDeferredValue, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
@@ -45,10 +55,14 @@ const evidenceLabels = { manual: '手动录入', streamer: '主播提供', danma
 const scopes = ['shared', ...platforms] as const;
 const scopeLabels = { shared: '通用记忆', ...platformLabels };
 const groupLabels = { shared: '通用', ...platformLabels };
+const kinds = ['note', 'todo'] as const;
+const kindLabels = { note: '约定与偏好', todo: '待办' };
 type MemorySave = Omit<Parameters<typeof rpc.memory.save>[0], 'workspaceId'>;
 type MemoryRemove = Omit<Parameters<typeof rpc.memory.remove>[0], 'workspaceId'>;
+type MemoryComplete = Omit<Parameters<typeof rpc.memory.complete>[0], 'workspaceId'>;
 type MemoryRecord = Awaited<ReturnType<typeof rpc.memory.save>>;
 type MemoryScope = MemorySave['scope'];
+type MemoryKind = (typeof kinds)[number];
 
 interface MemorySelection {
   scope: MemoryScope;
@@ -306,8 +320,62 @@ function MemoryRow({
       className="memory-row hover:bg-secondary/60 data-[selected=true]:bg-secondary focus-visible:ring-ring min-w-0 rounded-lg py-1.5 pr-2.5 pl-7 text-left transition-colors outline-none focus-visible:ring-1"
       onClick={onSelect}
     >
-      <span className="block truncate text-[13px]">{record.fact}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-[13px]">
+        {record.kind === 'todo' && <TodoIcon done={Boolean(record.doneAt)} />}
+        <span
+          className={record.doneAt ? 'text-muted-foreground truncate line-through' : 'truncate'}
+        >
+          {record.fact}
+        </span>
+      </span>
     </button>
+  );
+}
+
+function TodoIcon({ done }: { done: boolean }) {
+  const Icon = done ? CircleCheck : Circle;
+
+  return (
+    <Icon
+      className="text-muted-foreground size-3.5 shrink-0"
+      aria-label={done ? '已完成的待办' : '待办'}
+    />
+  );
+}
+
+function KindSelect({
+  value,
+  onChange,
+  id,
+}: {
+  value: MemoryKind;
+  onChange: (kind: MemoryKind) => void;
+  id?: string;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={value => {
+        const selected = kinds.find(kind => kind === value);
+
+        if (selected) {
+          onChange(selected);
+        }
+      }}
+    >
+      <SelectTrigger id={id} aria-label="记忆类型">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">
+        <SelectGroup>
+          {kinds.map(kind => (
+            <SelectItem value={kind} key={kind}>
+              {kindLabels[kind]}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -368,6 +436,7 @@ function CaptureDialog({
   const [open, setOpen] = useState(false);
   const [origin, setOrigin] = useState<CSSProperties>();
   const [target, setTarget] = useState(scope);
+  const [kind, setKind] = useState<MemoryKind>('note');
 
   const save = useMutation({
     mutationFn: (input: MemorySave) => rpc.memory.save({ workspaceId, ...input }),
@@ -387,6 +456,7 @@ function CaptureDialog({
         if (next) {
           setOrigin(dialogOrigin(trigger.current));
           setTarget(scope);
+          setKind('note');
           save.reset();
         }
 
@@ -422,6 +492,7 @@ function CaptureDialog({
             if (typeof fact === 'string' && typeof quote === 'string') {
               save.mutate({
                 scope: target,
+                kind,
                 viewerId: typeof viewerId === 'string' ? viewerId : undefined,
                 fact,
                 quote,
@@ -433,6 +504,10 @@ function CaptureDialog({
             <Field>
               <FieldLabel htmlFor="memory-scope">归档范围</FieldLabel>
               <ScopeSelect id="memory-scope" value={target} onChange={setTarget} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="memory-kind">类型</FieldLabel>
+              <KindSelect id="memory-kind" value={kind} onChange={setKind} />
             </Field>
             {target !== 'shared' && (
               <Field>
@@ -461,6 +536,58 @@ function CaptureDialog({
   );
 }
 
+function TodoToggle({
+  record,
+  pending,
+  onToggle,
+}: {
+  record: MemoryRecord;
+  pending: boolean;
+  onToggle: (input: MemoryComplete) => void;
+}) {
+  const done = Boolean(record.doneAt);
+  const Icon = done ? RotateCcw : Check;
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={pending}
+      onClick={() => onToggle({ scope: record.scope, id: record.id, done: !done })}
+    >
+      <Icon data-icon="inline-start" />
+      {done ? '恢复未完成' : '标记完成'}
+    </Button>
+  );
+}
+
+function TodoStatus({ doneAt }: { doneAt?: number }) {
+  const done = doneAt ? new Date(doneAt) : undefined;
+
+  return (
+    <>
+      <dt className="text-muted-foreground">状态</dt>
+      <dd className="tabular-nums">
+        {done ? (
+          <>
+            已完成 · <time dateTime={done.toISOString()}>{done.toLocaleString('zh-CN')}</time>
+          </>
+        ) : (
+          '未完成'
+        )}
+      </dd>
+    </>
+  );
+}
+
+function ActionError({ error }: { error: Error | null }) {
+  return error ? (
+    <p role="alert" className="text-destructive text-sm">
+      {error.message}
+    </p>
+  ) : null;
+}
+
 function MemoryPreview({ record, onRemoved }: { record: MemoryRecord; onRemoved: () => void }) {
   const client = useQueryClient();
   const { id: workspaceId } = useWorkspace();
@@ -476,6 +603,15 @@ function MemoryPreview({ record, onRemoved }: { record: MemoryRecord; onRemoved:
     },
   });
 
+  const complete = useMutation({
+    mutationFn: (input: MemoryComplete) => rpc.memory.complete({ workspaceId, ...input }),
+    async onSuccess(_, input) {
+      await client.invalidateQueries({
+        queryKey: [...workspaceKey(workspaceId), 'memory', input.scope],
+      });
+    },
+  });
+
   const created = new Date(record.createdAt);
 
   return (
@@ -484,6 +620,9 @@ function MemoryPreview({ record, onRemoved }: { record: MemoryRecord; onRemoved:
         <ScopeIcon scope={record.scope} />
         <span className="text-sm">{scopeLabels[record.scope]}</span>
         <div className="ml-auto flex items-center gap-1">
+          {record.kind === 'todo' && !confirmRemove && (
+            <TodoToggle record={record} pending={complete.isPending} onToggle={complete.mutate} />
+          )}
           {confirmRemove && (
             <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
               取消
@@ -511,14 +650,12 @@ function MemoryPreview({ record, onRemoved }: { record: MemoryRecord; onRemoved:
       <article className="memory-list min-h-0 flex-1 overflow-y-auto">
         <div className="surface-enter mx-auto grid max-w-2xl gap-8 px-8 py-10">
           <h2 className="text-xl leading-relaxed font-medium tracking-tight">{record.fact}</h2>
-          {remove.isError && (
-            <p role="alert" className="text-destructive text-sm">
-              {remove.error.message}
-            </p>
-          )}
+          <ActionError error={remove.error ?? complete.error} />
           <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
             <dt className="text-muted-foreground">范围</dt>
             <dd>{scopeLabels[record.scope]}</dd>
+            <dt className="text-muted-foreground">类型</dt>
+            <dd>{kindLabels[record.kind]}</dd>
             {record.viewerId && (
               <>
                 <dt className="text-muted-foreground">观众 UID</dt>
@@ -531,6 +668,7 @@ function MemoryPreview({ record, onRemoved }: { record: MemoryRecord; onRemoved:
             <dd className="tabular-nums">
               <time dateTime={created.toISOString()}>{created.toLocaleString('zh-CN')}</time>
             </dd>
+            {record.kind === 'todo' && <TodoStatus doneAt={record.doneAt} />}
           </dl>
           <figure className="grid gap-2">
             <figcaption className="text-muted-foreground text-xs">来源原文</figcaption>

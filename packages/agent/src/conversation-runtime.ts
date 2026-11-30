@@ -191,7 +191,8 @@ export function createConversationRuntime({
       ],
       onTitle: canRename(conversation) ? title => rename(title, conversation.id) : undefined,
       ...agentSettings(),
-      context: roomContext(conversation),
+      // 记忆索引放在房间信息之后：记忆变化更频繁，靠后可以少作废一段提示缓存。
+      context: [roomContext(conversation), memory.digest(eligible)].filter(Boolean).join('\n\n'),
       ...target,
     });
 

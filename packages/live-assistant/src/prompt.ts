@@ -57,7 +57,7 @@ const reasons: Reason = {
   liveStart: () =>
     [
       '直播刚刚开始，给主播推荐本场可以聊的话题。',
-      '先用 memory_search 搜「【待办】」，把之前答应观众或自己、还没兑现的事放在推荐最前面；',
+      '先看系统提示词里「未完成的待办」，把之前答应观众或自己、还没兑现的事放在推荐最前面；',
       '再看看主播的约定、偏好和熟悉的观众，用 session_history_search 回顾之前场次（尤其是上一场的复盘）；',
       '需要时读取 find-live-topic、find-trending-videos skill，用浏览器查看 B 站和抖音近期的热门内容。',
       '推荐 3~5 个话题，用 suggest 提交：target 写话题，line 写一句可以直接开口的开场白，reason 写为什么适合今天；待兑现的【待办】写在 note。',
@@ -67,7 +67,7 @@ const reasons: Reason = {
       `本场直播已结束（${liveTime(trigger.startedAt)} 开播，${liveTime(trigger.endedAt)} 下播），请做一次复盘。`,
       '用 query_danmaku 的 timeline 与 viewers 统计看弹幕走势和活跃观众，再按需查原文；',
       '总结观众关注的话题、高光和冷场时段，列出值得记住的观众（有弹幕原文证据时可用 memory_remember 记录），',
-      '把本场答应观众或主播自己计划下次做的事，用 memory_remember 记成以「【待办】」开头的记忆（和观众有关就带上 viewerId，引文取自弹幕原文）；找不到原文证据的，列在复盘里请主播确认。',
+      '把本场答应观众或主播自己计划下次做的事，用 memory_remember 以 kind: todo 记录（和观众有关就带上 viewerId，引文取自弹幕原文）；找不到原文证据的，列在复盘里请主播确认。对照「未完成的待办」，本场已经兑现的用 memory_complete 标记完成。',
       '复盘写在正文里；最后用 suggest 提交下一场 2~3 条具体建议。',
     ].join(''),
 };

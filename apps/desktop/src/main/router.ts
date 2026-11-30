@@ -4,6 +4,7 @@ import { EventEmitter, on } from 'node:events';
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
 import { assistantSettings } from '@herald/live-assistant/settings';
+import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
 import { z } from 'zod';
 
@@ -42,6 +43,7 @@ const manualMemory = z
     workspaceId,
     scope: memoryScope,
     viewerId: viewerId.optional(),
+    kind: z.enum(memoryKinds).default('note'),
     fact: z.string().trim().min(1).max(500),
     quote: z.string().trim().min(1).max(1000),
   })
@@ -217,6 +219,11 @@ export function createRouter(
         .input(manualMemory)
         .handler(({ input: { workspaceId, scope, ...input } }) =>
           get(workspaceId).memory.save(scope, input, { type: 'manual', id: randomUUID() }),
+        ),
+      complete: os
+        .input(memoryInput.extend({ id: z.uuid(), done: z.boolean() }))
+        .handler(({ input }) =>
+          get(input.workspaceId).memory.complete(input.scope, input.id, input.done),
         ),
       remove: os
         .input(memoryInput.extend({ id: z.uuid() }))
