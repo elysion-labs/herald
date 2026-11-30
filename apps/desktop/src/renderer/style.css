@@ -600,9 +600,9 @@ a:focus-visible {
 }
 .browser-tab-strip {
   display: flex;
+  height: 32px;
   align-items: center;
   gap: 4px;
-  min-height: 27px;
   padding: 0 6px;
 }
 .browser-tabs-scroll {
@@ -612,6 +612,7 @@ a:focus-visible {
   scrollbar-width: none;
 }
 .browser-tabs-list {
+  display: flex;
   width: 100%;
   justify-content: flex-start;
   gap: 0;
@@ -707,7 +708,7 @@ a:focus-visible {
 }
 .browser-toolbar {
   display: flex;
-  min-height: 36px;
+  height: var(--topbar-height);
   align-items: center;
   gap: 4px;
   padding-inline: 6px;
