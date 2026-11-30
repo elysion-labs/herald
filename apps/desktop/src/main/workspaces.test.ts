@@ -15,6 +15,7 @@ import { platformLogin, workspacePartition } from '../shared/platforms.ts';
 import { attachLoginPortals } from './login.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
+import { createVoiceModels } from './voice-models.ts';
 import { clearPlatformAccount, workspaceSession } from './workspace-session.ts';
 import { openWorkspaces } from './workspaces.ts';
 
@@ -108,6 +109,7 @@ function setup() {
   const { router, dispose } = createRouter(
     registry,
     browser as unknown as Parameters<typeof createRouter>[1],
+    createVoiceModels(directory),
   );
 
   const rpc = createRouterClient(router);
@@ -138,6 +140,7 @@ describe('工作区', () => {
       const { router, dispose } = createRouter(
         registry,
         browser as unknown as Parameters<typeof createRouter>[1],
+        createVoiceModels(directory),
       );
 
       const rpc = createRouterClient(router);

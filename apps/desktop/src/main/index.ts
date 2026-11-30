@@ -9,6 +9,7 @@ import { createWorkspaceBrowsers } from './browser.ts';
 import { attachLoginPortals } from './login.ts';
 import { allowMicrophone } from './microphone-permission.ts';
 import { createRouter } from './router.ts';
+import { createVoiceModels } from './voice-models.ts';
 import { openWorkspaces } from './workspaces.ts';
 
 const appId = 'com.elysionjs.herald';
@@ -30,6 +31,7 @@ async function start() {
 
   const directory = app.getPath('userData');
   const workspaces = openWorkspaces(directory);
+  const voiceModels = createVoiceModels(directory);
   app.once('before-quit', () => workspaces.dispose());
 
   function createWindow() {
@@ -65,7 +67,7 @@ async function start() {
     nativeTheme.on('updated', updateColors);
     attachLoginPortals(contents, workspaces.list);
     const browsers = createWorkspaceBrowsers(window);
-    const { router, dispose } = createRouter(workspaces, browsers);
+    const { router, dispose } = createRouter(workspaces, browsers, voiceModels);
     const handler = new RPCHandler(router);
     const ports = new Set<Electron.MessagePortMain>();
 

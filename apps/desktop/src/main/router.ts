@@ -23,6 +23,7 @@ import { platforms } from '../shared/platforms.ts';
 import { voiceSettings } from '../shared/voice-settings.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import type { createVoiceModels } from './voice-models.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
 import { clearPlatformAccount } from './workspace-session.ts';
 import type { openWorkspace } from './workspace.ts';
@@ -98,6 +99,7 @@ function changeBinding(workspace: Workspace, platform: LivePlatform, room: strin
 export function createRouter(
   workspaces: ReturnType<typeof openWorkspaces>,
   browsers: ReturnType<typeof createWorkspaceBrowsers>,
+  voiceModels: ReturnType<typeof createVoiceModels>,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
@@ -288,6 +290,11 @@ export function createRouter(
             `${input.verdict === 'adopt' ? '采纳了' : '忽略了'}「${input.summary}」`,
           ),
         ),
+    },
+    voiceModels: {
+      status: os.handler(() => voiceModels.status()),
+      download: os.handler(() => voiceModels.startDownload()),
+      remove: os.handler(() => voiceModels.remove()),
     },
     settings: {
       voice: os.handler(() => settings.voice()),
