@@ -20,6 +20,7 @@ import {
 } from '../shared/model-settings.ts';
 import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
+import { voiceSettings } from '../shared/voice-settings.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
@@ -289,6 +290,10 @@ export function createRouter(
         ),
     },
     settings: {
+      voice: os.handler(() => settings.voice()),
+      saveVoice: os
+        .input(voiceSettings.partial())
+        .handler(({ input }) => settings.saveVoice(input)),
       notifications: os.handler(() => settings.notifications()),
       saveNotifications: os
         .input(notificationSettings.partial())

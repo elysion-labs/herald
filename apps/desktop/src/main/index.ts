@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { RPCHandler } from '@orpc/server/message-port';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme } from 'electron';
@@ -6,6 +7,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme } from 'electron';
 import { rpcPortMessage } from '../shared/platforms.ts';
 import { createWorkspaceBrowsers } from './browser.ts';
 import { attachLoginPortals } from './login.ts';
+import { allowMicrophone } from './microphone-permission.ts';
 import { createRouter } from './router.ts';
 import { openWorkspaces } from './workspaces.ts';
 
@@ -98,11 +100,13 @@ async function start() {
     contents.on('will-navigate', event => event.preventDefault());
 
     const devUrl = process.env.ELECTRON_RENDERER_URL;
+    const rendererFile = join(import.meta.dirname, '../renderer/index.html');
+    allowMicrophone(contents, devUrl ?? pathToFileURL(rendererFile).href);
 
     if (devUrl) {
       void window.loadURL(devUrl);
     } else {
-      void window.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+      void window.loadFile(rendererFile);
     }
   }
 
