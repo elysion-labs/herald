@@ -27,6 +27,7 @@
     "drizzle-orm": "catalog:",
     "mammoth": "catalog:",
     "read-excel-file": "catalog:",
+    "semver": "catalog:",
     "turndown": "catalog:",
     "turndown-plugin-gfm": "catalog:",
     "zod": "^4"
@@ -42,6 +43,7 @@
     "@types/node": "catalog:",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/semver": "catalog:",
     "@types/turndown": "catalog:",
     "@vitejs/plugin-react": "^6",
     "class-variance-authority": "catalog:",

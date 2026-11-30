@@ -7,6 +7,7 @@ import { assistantSettings } from '@herald/live-assistant/settings';
 import { memoryKinds } from '@herald/memory-tool';
 import { ORPCError, os } from '@orpc/server';
 import { shell } from 'electron';
+import { valid } from 'semver';
 import { z } from 'zod';
 
 import { agentSettings } from '../shared/agent-settings.ts';
@@ -23,6 +24,7 @@ import { notificationSettings } from '../shared/notification-settings.ts';
 import { platforms } from '../shared/platforms.ts';
 import type { createWorkspaceBrowsers } from './browser.ts';
 import { getPlatformAccount, readLiveCookies } from './platform-accounts.ts';
+import type { createUpdateChecker } from './update-checker.ts';
 import { createWorkspaceAssistant, withBrowserTools } from './workspace-assistants.ts';
 import { clearPlatformAccount } from './workspace-session.ts';
 import type { openWorkspace } from './workspace.ts';
@@ -98,6 +100,7 @@ function changeBinding(workspace: Workspace, platform: LivePlatform, room: strin
 export function createRouter(
   workspaces: ReturnType<typeof openWorkspaces>,
   browsers: ReturnType<typeof createWorkspaceBrowsers>,
+  updates: ReturnType<typeof createUpdateChecker>,
 ) {
   const { models, settings, get } = workspaces;
   const assistants = new Map<string, ReturnType<typeof createWorkspaceAssistant>>();
@@ -302,6 +305,25 @@ export function createRouter(
     },
     app: {
       openExternal: os.input(z.httpUrl()).handler(({ input }) => shell.openExternal(input)),
+    },
+    updates: {
+      startup: os.handler(() => updates.startup()),
+      check: os.handler(() => updates.check()),
+      skip: os
+        .input(
+          z.string().transform((input, context) => {
+            const version = valid(input);
+
+            if (!version) {
+              context.addIssue({ code: 'custom', message: '无效的版本号' });
+
+              return z.NEVER;
+            }
+
+            return version;
+          }),
+        )
+        .handler(({ input }) => updates.skip(input)),
     },
     models: {
       state: os.handler(() => models.state()),
