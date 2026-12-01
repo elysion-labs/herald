@@ -143,7 +143,14 @@ async function start() {
     }
 
     tray.destroy();
-    workspaces.dispose();
+
+    try {
+      workspaces.endLiveSessions();
+    } catch (error) {
+      console.warn('退出时归档直播场次失败，下次启动会重试', error);
+    } finally {
+      workspaces.dispose();
+    }
   }
 
   app.on('before-quit', beginQuit);

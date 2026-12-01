@@ -76,6 +76,8 @@ export function openWorkspaces(directory: string) {
 
   function attach(id: string) {
     const instance = build(id);
+    // 上次异常退出留下的场次，在启动弹幕连接和助手前归档。
+    instance.endLiveSession();
     register(instance);
   }
 
@@ -140,6 +142,11 @@ export function openWorkspaces(directory: string) {
     create,
     models,
     settings,
+    endLiveSessions() {
+      for (const instance of instances.values()) {
+        instance.endLiveSession();
+      }
+    },
     async *watchRunEnds(signal?: AbortSignal) {
       for await (const [event] of on(runEvents, 'end', { signal }) as AsyncIterable<
         [AgentRunEnd]

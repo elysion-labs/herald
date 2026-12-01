@@ -10,6 +10,7 @@ type Assistant = Pick<ReturnType<typeof createLiveAssistant>, 'run' | 'flushGift
 /** 开播和复盘以工作区为单位，直播结束后保留本场的平台快照。 */
 export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
   let ending = false;
+  let isDisposed = false;
 
   function start() {
     const before = workspace.assistantConversation();
@@ -37,9 +38,13 @@ export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
   }
 
   async function end() {
+    if (isDisposed || ending) {
+      return;
+    }
+
     const current = workspace.assistantConversation();
 
-    if (!current?.liveStartedAt || ending) {
+    if (!current?.liveStartedAt) {
       return;
     }
 
@@ -49,6 +54,7 @@ export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
       await assistant.flushGifts(current.id);
 
       if (
+        !isDisposed &&
         workspace.getAssistantSettings().liveEnd.enabled &&
         supports(current.livePlatforms, 'danmaku')
       ) {
@@ -60,12 +66,21 @@ export function createLiveSessions(workspace: Workspace, assistant: Assistant) {
       }
     } finally {
       try {
-        workspace.endLiveSession();
+        if (!isDisposed) {
+          workspace.endLiveSession();
+        }
       } finally {
         ending = false;
       }
     }
   }
 
-  return { start, end, isEnding: () => ending };
+  return {
+    start,
+    end,
+    isEnding: () => ending,
+    dispose() {
+      isDisposed = true;
+    },
+  };
 }
