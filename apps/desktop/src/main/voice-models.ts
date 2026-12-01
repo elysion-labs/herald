@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -9,76 +9,150 @@ import { promisify } from 'node:util';
 
 import { ORPCError } from '@orpc/server';
 
+import type { VoiceDownloadSource } from '../shared/voice-settings.ts';
+
 const run = promisify(execFile);
 const release = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
+const sources = { github: release, mirror: `https://gh-proxy.com/${release}` };
+const otherSource = { github: 'mirror', mirror: 'github' } as const;
 
 const senseVoice = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
-
 const vadFile = 'silero_vad.onnx';
 const recognizerFiles = ['model.int8.onnx', 'tokens.txt', 'LICENSE'];
 
-const archive = {
-  name: `${senseVoice}.tar.bz2`,
-  size: 163002883,
-  digest: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
+const modelFiles = {
+  archive: {
+    name: `${senseVoice}.tar.bz2`,
+    size: 163002883,
+    digest: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
+  },
+  vad: {
+    name: vadFile,
+    size: 643854,
+    digest: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
+  },
 };
 
-const vad = {
-  name: vadFile,
-  size: 643854,
-  digest: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
-};
-
-const totalBytes = archive.size + vad.size;
+type ModelFile = typeof modelFiles.archive;
 
 type ModelStatus =
-  | { state: 'missing' | 'ready' | 'deleting' }
-  | { state: 'downloading'; progress: number }
-  | { state: 'failed'; error: string };
+  | { state: 'missing' | 'ready' | 'deleting' | 'pausing' | 'installing' }
+  | { state: 'downloading' | 'paused'; progress: number }
+  | { state: 'failed'; progress: number; error: string };
 
-async function download(
-  file: typeof archive,
-  directory: string,
-  progress: (bytes: number) => void,
-) {
-  const response = await fetch(`${release}/${file.name}`, {
-    signal: AbortSignal.timeout(20 * 60_000),
-  });
+const fileSize = (path: string) => statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+const partPath = (path: string, source: VoiceDownloadSource) => `${path}.${source}.part`;
 
-  if (!response.ok || !response.body) {
-    throw new Error(`模型下载失败（HTTP ${response.status}）`);
+async function matchesFile(path: string, file: ModelFile, signal: AbortSignal) {
+  if (fileSize(path) !== file.size) {
+    return false;
   }
 
   const hash = createHash('sha256');
-  let size = 0;
 
-  const verify = new Transform({
+  for await (const chunk of createReadStream(path, { signal })) {
+    hash.update(chunk);
+  }
+
+  return hash.digest('hex') === file.digest;
+}
+
+async function download(
+  file: ModelFile,
+  path: string,
+  source: VoiceDownloadSource,
+  signal: AbortSignal,
+  report: (bytes: number) => void,
+  fetchModel: typeof fetch,
+) {
+  if (await matchesFile(path, file, signal)) {
+    return;
+  }
+
+  const partial = partPath(path, source);
+  await rm(partPath(path, otherSource[source]), { force: true });
+  let offset = fileSize(partial);
+
+  if (offset === file.size && (await matchesFile(partial, file, signal))) {
+    await rename(partial, path);
+
+    return;
+  }
+
+  if (offset >= file.size) {
+    await rm(partial, { force: true });
+    offset = 0;
+  }
+
+  report(offset);
+  const transferSignal = AbortSignal.any([signal, AbortSignal.timeout(20 * 60_000)]);
+
+  const response = await fetchModel(`${sources[source]}/${file.name}`, {
+    headers: offset ? { Range: `bytes=${offset}-` } : undefined,
+    signal: transferSignal,
+  });
+
+  await writeResponse(response, partial, file.size, offset, transferSignal, report);
+
+  if (fileSize(partial) < file.size) {
+    throw new Error('模型文件尚未下载完整');
+  }
+
+  if (!(await matchesFile(partial, file, signal))) {
+    await rm(partial, { force: true });
+    throw new Error('模型文件校验失败');
+  }
+
+  await rename(partial, path);
+}
+
+async function writeResponse(
+  response: Response,
+  partial: string,
+  size: number,
+  offset: number,
+  signal: AbortSignal,
+  report: (bytes: number) => void,
+) {
+  const expectedRange = `bytes ${offset}-${size - 1}/${size}`;
+
+  const isPartial =
+    offset > 0 &&
+    response.status === 206 &&
+    response.headers.get('content-range') === expectedRange;
+
+  if (!response.body || (response.status !== 200 && !isPartial)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`模型下载响应无效（HTTP ${response.status}）`);
+  }
+
+  let received = isPartial ? offset : 0;
+  report(received);
+
+  const limit = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
-      size += chunk.length;
+      received += chunk.length;
 
-      if (size > file.size) {
+      if (received > size) {
         callback(new Error('模型文件大小不匹配'));
 
         return;
       }
 
-      hash.update(chunk);
-      progress(chunk.length);
+      report(received);
       callback(null, chunk);
     },
   });
 
-  await pipeline(response.body, verify, createWriteStream(join(directory, file.name)));
-
-  if (size !== file.size || hash.digest('hex') !== file.digest) {
-    throw new Error('模型文件校验失败');
-  }
+  await pipeline(
+    response.body,
+    limit,
+    createWriteStream(partial, { flags: isPartial ? 'a' : 'w' }),
+    { signal },
+  );
 }
 
-async function installModel(staging: string, progress: (bytes: number) => void) {
-  await download(archive, staging, progress);
-  await download(vad, staging, progress);
-  const archivePath = join(staging, archive.name);
+async function unpackModel(archivePath: string, staging: string) {
   // 校验固定版本的归档后，只解压模型、词表和许可证。
   await run(
     'tar',
@@ -93,55 +167,153 @@ async function installModel(staging: string, progress: (bytes: number) => void) 
     ],
     { windowsHide: true },
   );
-  await rm(archivePath);
 }
 
-export function createVoiceModels(userData: string, install = installModel) {
+export function createVoiceModels(
+  userData: string,
+  { files = modelFiles, fetchModel = fetch, unpack = unpackModel } = {},
+) {
   const root = join(userData, 'voice-models');
   const directory = join(root, senseVoice);
+  const downloads = join(root, `.download-${senseVoice}`);
+  const artifacts = [files.archive, files.vad];
+  const totalBytes = artifacts.reduce((total, file) => total + file.size, 0);
   let operation: ModelStatus | undefined;
+  let active: { controller: AbortController; task: Promise<ModelStatus> } | undefined;
+
+  const progress = (bytes: number) => Math.min(100, Math.floor((bytes * 100) / totalBytes));
+
+  const savedProgress = () =>
+    progress(
+      artifacts.reduce((total, file) => {
+        const path = join(downloads, file.name);
+
+        const received = Math.max(
+          fileSize(path),
+          fileSize(partPath(path, 'github')),
+          fileSize(partPath(path, 'mirror')),
+        );
+
+        return total + Math.min(received, file.size);
+      }, 0),
+    );
 
   const installed = () =>
     [vadFile, ...recognizerFiles].every(file => existsSync(join(directory, file)));
 
-  const status = (): ModelStatus => operation ?? { state: installed() ? 'ready' : 'missing' };
-
-  async function installInPlace() {
-    await mkdir(root, { recursive: true });
-    const staging = await mkdtemp(join(root, '.download-'));
-    let received = 0;
-
-    try {
-      await install(staging, bytes => {
-        received += bytes;
-        operation = {
-          state: 'downloading',
-          progress: Math.min(100, Math.floor((received * 100) / totalBytes)),
-        };
-      });
-      await rm(directory, { recursive: true, force: true });
-      await rename(staging, directory);
-    } finally {
-      await rm(staging, { recursive: true, force: true });
+  function status(): ModelStatus {
+    if (operation) {
+      return operation;
     }
+
+    if (installed()) {
+      return { state: 'ready' };
+    }
+
+    return existsSync(downloads)
+      ? { state: 'paused', progress: savedProgress() }
+      : { state: 'missing' };
+  }
+
+  async function install(source: VoiceDownloadSource, signal: AbortSignal): Promise<ModelStatus> {
+    try {
+      await mkdir(downloads, { recursive: true });
+      let completed = 0;
+
+      for (const file of artifacts) {
+        signal.throwIfAborted();
+        await download(
+          file,
+          join(downloads, file.name),
+          source,
+          signal,
+          bytes => {
+            if (!signal.aborted) {
+              operation = { state: 'downloading', progress: progress(completed + bytes) };
+            }
+          },
+          fetchModel,
+        );
+        completed += file.size;
+      }
+
+      signal.throwIfAborted();
+      operation = { state: 'installing' };
+      const staging = await mkdtemp(join(root, '.install-'));
+
+      try {
+        await unpack(join(downloads, files.archive.name), staging);
+        await copyFile(join(downloads, files.vad.name), join(staging, vadFile));
+        await rm(directory, { recursive: true, force: true });
+        await rename(staging, directory);
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+
+      await rm(downloads, { recursive: true, force: true }).catch(error => {
+        console.warn('无法清理已安装语音模型的下载文件', error);
+      });
+      operation = undefined;
+    } catch (error) {
+      if (signal.aborted) {
+        operation = { state: 'paused', progress: savedProgress() };
+      } else {
+        console.warn('安装语音转写模型失败', error);
+        operation = {
+          state: 'failed',
+          progress: savedProgress(),
+          error: '模型下载或安装失败，请检查下载源、网络和磁盘空间后重试。',
+        };
+      }
+    } finally {
+      active = undefined;
+    }
+
+    return status();
   }
 
   return {
+    root,
     directory,
     status,
-    async startDownload() {
-      if (!['missing', 'failed'].includes(status().state)) {
-        return status();
+    startDownload(source: VoiceDownloadSource) {
+      const current = status();
+
+      if (!['missing', 'paused', 'failed'].includes(current.state)) {
+        return current;
       }
 
-      operation = { state: 'downloading', progress: 0 };
+      const controller = new AbortController();
+      operation = { state: 'downloading', progress: 'progress' in current ? current.progress : 0 };
+      active = { controller, task: install(source, controller.signal) };
+
+      return status();
+    },
+    async pause() {
+      if (operation?.state === 'downloading' && active) {
+        operation = { state: 'pausing' };
+        active.controller.abort();
+
+        return active.task;
+      }
+
+      return status();
+    },
+    async deleteDownload() {
+      const current = status();
+
+      if (current.state !== 'paused' && current.state !== 'failed') {
+        throw new ORPCError('CONFLICT', { message: '请先暂停下载' });
+      }
+
+      operation = { state: 'deleting' };
 
       try {
-        await installInPlace();
+        await rm(downloads, { recursive: true, force: true });
         operation = undefined;
       } catch (error) {
-        console.warn('安装语音转写模型失败', error);
-        operation = { state: 'failed', error: '模型安装失败，请检查网络和磁盘空间后重试。' };
+        operation = current;
+        throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '无法删除下载文件', cause: error });
       }
 
       return status();
@@ -154,6 +326,7 @@ export function createVoiceModels(userData: string, install = installModel) {
       operation = { state: 'deleting' };
 
       try {
+        await rm(downloads, { recursive: true, force: true });
         await rm(directory, { recursive: true });
       } catch (error) {
         throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '无法删除语音模型', cause: error });

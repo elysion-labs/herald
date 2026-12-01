@@ -69,6 +69,9 @@ export function openAppSettings(db: Database, directory: string) {
     'voice',
     voiceSettings.extend({
       silenceMs: voiceSettings.shape.silenceMs.default(defaultVoiceSettings.silenceMs),
+      downloadSource: voiceSettings.shape.downloadSource.default(
+        defaultVoiceSettings.downloadSource,
+      ),
     }),
     defaultVoiceSettings,
   );
