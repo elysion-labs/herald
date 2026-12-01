@@ -25,6 +25,7 @@ import { createRouterClient, ORPCError } from '@orpc/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { platformLogin, workspacePartition } from '../shared/platforms.ts';
+import { createLiveSessions } from './live-sessions.ts';
 import { attachLoginPortals } from './login.ts';
 import { readLiveCookies } from './platform-accounts.ts';
 import { createRouter } from './router.ts';
@@ -675,6 +676,81 @@ describe('工作区', () => {
       await expect(stopped).resolves.toMatchObject({ done: true });
       expect(await rpc.workspaces.list()).toEqual([b]);
       expect(await rpc.rooms.list(workspaceB)).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  it.each(['彻底退出', '异常退出'] as const)('%s 后保留各工作区的场次且回到待开播', exit => {
+    const directory = mkdtempSync(join(tmpdir(), 'herald-workspaces-'));
+    let registry = openWorkspaces(directory);
+
+    try {
+      const [first] = registry.list();
+      const second = registry.create('第二工作区');
+      const idle = registry.create('待开播工作区');
+      const idleId = registry.get(idle.id).assistantConversation()?.id;
+
+      const started = [first, second].map(({ id }) => ({
+        workspaceId: id,
+        conversation: registry.get(id).beginLiveSession(['douyin']),
+      }));
+
+      if (exit === '彻底退出') {
+        registry.endLiveSessions();
+        expect(registry.get(first.id).assistantConversation()?.liveStartedAt).toBeNull();
+        expect(registry.get(second.id).assistantConversation()?.liveStartedAt).toBeNull();
+      }
+
+      registry.dispose();
+      registry = openWorkspaces(directory);
+
+      for (const { workspaceId, conversation } of started) {
+        const workspace = registry.get(workspaceId);
+        const conversations = workspace.list();
+        expect(conversations).toHaveLength(2);
+        expect(workspace.assistantConversation()).toMatchObject({ liveStartedAt: null });
+        expect(conversations.find(row => row.mode === 'chat')).toMatchObject({
+          id: conversation?.id,
+          liveStartedAt: conversation?.liveStartedAt,
+          livePlatforms: ['douyin'],
+        });
+      }
+
+      expect(registry.get(idle.id).list()).toMatchObject([{ id: idleId, mode: 'assistant' }]);
+    } finally {
+      registry.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('退出时停止尚在等待礼物答谢的手动下播流程', async () => {
+    const { registry, close } = setup();
+
+    try {
+      const [first] = registry.list();
+      const workspace = registry.get(first.id);
+      workspace.beginLiveSession(['douyin']);
+
+      let finishGifts!: () => void;
+
+      const gifts = new Promise<void>(resolve => {
+        finishGifts = resolve;
+      });
+
+      const run = vi.fn();
+      const live = createLiveSessions(workspace, { run, flushGifts: () => gifts });
+      const ending = live.end();
+
+      live.dispose();
+      registry.endLiveSessions();
+      // 退出已经归档，等待答谢的流程恢复时不能再访问工作区。
+      const archive = vi.spyOn(workspace, 'endLiveSession');
+      finishGifts();
+
+      await ending;
+      expect(run).not.toHaveBeenCalled();
+      expect(archive).not.toHaveBeenCalled();
     } finally {
       close();
     }

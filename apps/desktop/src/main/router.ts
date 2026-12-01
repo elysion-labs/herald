@@ -166,7 +166,8 @@ export function createRouter(
     voice.close();
     browsers.dispose();
 
-    for (const { assistant } of assistants.values()) {
+    for (const { assistant, live } of assistants.values()) {
+      live.dispose();
       assistant.dispose();
     }
   }
