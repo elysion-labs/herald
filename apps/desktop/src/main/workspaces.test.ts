@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { freshDanmaku } from '@herald/danmaku';
 import { adapters } from '@herald/live';
-import type { LivePlatform } from '@herald/live';
+import type { LiveActivity, LivePlatform } from '@herald/live';
 import {
   createAssistantSettingsFile,
   defaultAssistantSettings,
@@ -751,6 +751,137 @@ describe('工作区', () => {
       await ending;
       expect(run).not.toHaveBeenCalled();
       expect(archive).not.toHaveBeenCalled();
+    } finally {
+      close();
+    }
+  });
+
+  it('通过直播间 RPC 按时间合并礼物、醒目留言、上舰和弹幕', async () => {
+    const chats = new Map(
+      Object.values(adapters).map(adapter => [
+        adapter.id,
+        vi.spyOn(adapter, 'createChat').mockReturnValue({
+          start: async () => undefined,
+          state: () => 'connected',
+          dispose: async () => undefined,
+        }),
+      ]),
+    );
+
+    vi.spyOn(adapters.bilibili, 'resolveRoomId').mockResolvedValue('10001');
+    const { registry, rpc, close } = setup();
+
+    try {
+      const [workspace] = await rpc.workspaces.list();
+      const input = { workspaceId: workspace.id };
+      await rpc.workspaces.bindRoom({ ...input, platform: 'bilibili', room: '10001' });
+      await rpc.workspaces.bindRoom({ ...input, platform: 'douyin', room: '2' });
+
+      const bilibili = chats.get('bilibili')!.mock.calls[0][0];
+      const douyin = chats.get('douyin')!.mock.calls[0][0];
+      const rooms = registry.get(workspace.id).rooms;
+      const onActivity = vi.fn();
+      const onMessage = vi.fn();
+      rooms.onActivity(onActivity);
+      rooms.onMessage(onMessage);
+
+      const viewer = { id: '123', name: '观众', badge: null, guardLevel: null, payLevel: null };
+      const base = { platform: 'bilibili', roomId: bilibili.roomId, viewer } as const;
+
+      const gift: LiveActivity = {
+        ...base,
+        kind: 'gift',
+        key: 'gift',
+        receivedAt: 3,
+        giftName: '小花',
+        count: 2,
+        value: 1.5,
+      };
+
+      const superChat: LiveActivity = {
+        ...base,
+        kind: 'superChat',
+        key: 'sc',
+        receivedAt: 4,
+        text: '直播加油',
+        value: 30,
+      };
+
+      const guard: LiveActivity = {
+        ...base,
+        kind: 'guard',
+        key: 'guard',
+        receivedAt: 5,
+        guardName: '舰长',
+        value: 138,
+      };
+
+      const message = {
+        ...base,
+        sourceId: null,
+        deduplicationKey: gift.key,
+        authorId: viewer.id,
+        authorName: viewer.name,
+        text: '你好',
+        receivedAt: 2,
+      };
+
+      const douyinGift: LiveActivity = {
+        ...gift,
+        platform: 'douyin',
+        roomId: douyin.roomId,
+        receivedAt: 1,
+        value: null,
+      };
+
+      const entry: LiveActivity = { ...base, kind: 'entry', key: null, receivedAt: 6 };
+      const follow: LiveActivity = { ...entry, kind: 'follow' };
+
+      bilibili.onMessage(message);
+
+      for (const activity of [gift, superChat, guard, entry]) {
+        bilibili.onActivity?.(activity);
+      }
+
+      douyin.onActivity?.(douyinGift);
+
+      const mixed = await rpc.rooms.watch(input);
+      const filtered = await rpc.rooms.watch({ ...input, platform: 'bilibili' });
+      const chat = { ...message, kind: 'message' };
+      await expect(mixed.next()).resolves.toMatchObject({
+        value: [douyinGift, chat, gift, superChat, guard],
+      });
+      await expect(filtered.next()).resolves.toMatchObject({
+        value: [chat, gift, superChat, guard],
+      });
+
+      bilibili.onMessage(message);
+      bilibili.onActivity?.(gift);
+      bilibili.onActivity?.(follow);
+      const nextDouyinGift = { ...douyinGift, key: null, receivedAt: 7 };
+      const nextGuard = { ...guard, key: 'guard-2', receivedAt: 8 };
+      douyin.onActivity?.(nextDouyinGift);
+      bilibili.onActivity?.(nextGuard);
+      await expect(mixed.next()).resolves.toMatchObject({ value: [nextDouyinGift] });
+      await expect(filtered.next()).resolves.toMatchObject({ value: [nextGuard] });
+      expect(rooms.status('bilibili')?.received).toBe(1);
+      expect(onMessage).toHaveBeenCalledExactlyOnceWith({
+        ...message,
+        evidenceId: expect.any(String),
+      });
+      expect(onActivity.mock.calls.map(([activity]) => activity)).toEqual([
+        gift,
+        superChat,
+        guard,
+        entry,
+        douyinGift,
+        gift,
+        follow,
+        nextDouyinGift,
+        nextGuard,
+      ]);
+      await mixed.return?.();
+      await filtered.return?.();
     } finally {
       close();
     }
