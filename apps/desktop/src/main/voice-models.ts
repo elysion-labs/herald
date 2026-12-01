@@ -1,6 +1,16 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
+import {
+  copyFileSync,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
@@ -174,7 +184,15 @@ export function createVoiceModels(
   { files = modelFiles, fetchModel = fetch, unpack = unpackModel } = {},
 ) {
   const root = join(userData, 'voice-models');
-  const directory = join(root, senseVoice);
+  const legacyDirectory = join(root, senseVoice);
+
+  const layout = (parent: string) => ({
+    recognizer: join(parent, 'sensevoice'),
+    vad: join(parent, 'silero-vad'),
+  });
+
+  const directories = layout(root);
+  const legacy = { recognizer: legacyDirectory, vad: legacyDirectory };
   const downloads = join(root, `.download-${senseVoice}`);
   const artifacts = [files.archive, files.vad];
   const totalBytes = artifacts.reduce((total, file) => total + file.size, 0);
@@ -198,15 +216,55 @@ export function createVoiceModels(
       }, 0),
     );
 
-  const installed = () =>
-    [vadFile, ...recognizerFiles].every(file => existsSync(join(directory, file)));
+  const installedAt = (paths: typeof directories) =>
+    existsSync(join(paths.vad, vadFile)) &&
+    recognizerFiles.every(file => existsSync(join(paths.recognizer, file)));
+
+  if (!installedAt(directories) && installedAt(legacy)) {
+    try {
+      const staging = mkdtempSync(join(root, '.migrate-'));
+      const next = layout(staging);
+
+      try {
+        mkdirSync(next.recognizer);
+        mkdirSync(next.vad);
+
+        for (const file of recognizerFiles) {
+          copyFileSync(join(legacy.recognizer, file), join(next.recognizer, file));
+        }
+
+        copyFileSync(join(legacy.vad, vadFile), join(next.vad, vadFile));
+
+        for (const model of ['recognizer', 'vad'] as const) {
+          rmSync(directories[model], { recursive: true, force: true });
+          renameSync(next[model], directories[model]);
+        }
+
+        rmSync(legacyDirectory, { recursive: true });
+      } finally {
+        rmSync(staging, { recursive: true, force: true });
+      }
+    } catch (error) {
+      console.warn('无法迁移语音模型目录，继续使用已有模型', error);
+    }
+  }
+
+  function installedDirectories() {
+    if (installedAt(directories)) {
+      return directories;
+    }
+
+    if (installedAt(legacy)) {
+      return legacy;
+    }
+  }
 
   function status(): ModelStatus {
     if (operation) {
       return operation;
     }
 
-    if (installed()) {
+    if (installedDirectories()) {
       return { state: 'ready' };
     }
 
@@ -240,12 +298,18 @@ export function createVoiceModels(
       signal.throwIfAborted();
       operation = { state: 'installing' };
       const staging = await mkdtemp(join(root, '.install-'));
+      const next = layout(staging);
 
       try {
-        await unpack(join(downloads, files.archive.name), staging);
-        await copyFile(join(downloads, files.vad.name), join(staging, vadFile));
-        await rm(directory, { recursive: true, force: true });
-        await rename(staging, directory);
+        await mkdir(next.recognizer);
+        await mkdir(next.vad);
+        await unpack(join(downloads, files.archive.name), next.recognizer);
+        await copyFile(join(downloads, files.vad.name), join(next.vad, vadFile));
+
+        for (const model of ['recognizer', 'vad'] as const) {
+          await rm(directories[model], { recursive: true, force: true });
+          await rename(next[model], directories[model]);
+        }
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -274,7 +338,7 @@ export function createVoiceModels(
 
   return {
     root,
-    directory,
+    installedDirectories,
     status,
     startDownload(source: VoiceDownloadSource) {
       const current = status();
@@ -327,7 +391,9 @@ export function createVoiceModels(
 
       try {
         await rm(downloads, { recursive: true, force: true });
-        await rm(directory, { recursive: true });
+        await rm(directories.recognizer, { recursive: true, force: true });
+        await rm(directories.vad, { recursive: true, force: true });
+        await rm(legacyDirectory, { recursive: true, force: true });
       } catch (error) {
         throw new ORPCError('INTERNAL_SERVER_ERROR', { message: '无法删除语音模型', cause: error });
       } finally {

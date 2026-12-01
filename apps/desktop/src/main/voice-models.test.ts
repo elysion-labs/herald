@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,6 +10,7 @@ import { createVoiceModels } from './voice-models.ts';
 
 const archiveContent = 'abcdefghij';
 const vadContent = '12345';
+const legacyName = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 
 function artifact(name: string, contents: string) {
   return {
@@ -81,11 +82,7 @@ describe('语音模型下载', () => {
     await expect(models.remove()).rejects.toThrow('当前没有可删除的语音模型');
     await expect(models.deleteDownload()).rejects.toThrow('请先暂停下载');
 
-    const partial = join(
-      models.root,
-      '.download-sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17',
-      'sensevoice.tar.bz2.github.part',
-    );
+    const partial = join(models.root, `.download-${legacyName}`, 'sensevoice.tar.bz2.github.part');
 
     await vi.waitFor(() => expect(statSync(partial, { throwIfNoEntry: false })?.size).toBe(4));
     expect(await models.pause()).toEqual({ state: 'paused', progress: 26 });
@@ -96,8 +93,36 @@ describe('语音模型下载', () => {
     await vi.waitFor(() => expect(reopened.status()).toEqual({ state: 'ready' }));
     expect(fetchModel).toHaveBeenCalledTimes(3);
     expect(fetchModel.mock.calls[1]?.[1]?.headers).toEqual({ Range: 'bytes=4-' });
-    expect(await readFile(join(reopened.directory, 'silero_vad.onnx'), 'utf8')).toBe(vadContent);
+    expect(reopened.installedDirectories()).toEqual({
+      recognizer: join(reopened.root, 'sensevoice'),
+      vad: join(reopened.root, 'silero-vad'),
+    });
+    expect(await readFile(join(reopened.root, 'silero-vad', 'silero_vad.onnx'), 'utf8')).toBe(
+      vadContent,
+    );
     expect(await reopened.remove()).toEqual({ state: 'missing' });
+  });
+
+  it('将已有的识别模型和 VAD 迁移到各自的目录', async () => {
+    const root = join(userData, 'voice-models');
+    const legacy = join(root, legacyName);
+    await mkdir(legacy, { recursive: true });
+    await Promise.all(
+      ['model.int8.onnx', 'tokens.txt', 'LICENSE', 'silero_vad.onnx'].map(file =>
+        writeFile(join(legacy, file), file),
+      ),
+    );
+
+    const models = createVoiceModels(userData);
+    expect(models.status()).toEqual({ state: 'ready' });
+    expect(models.installedDirectories()).toEqual({
+      recognizer: join(root, 'sensevoice'),
+      vad: join(root, 'silero-vad'),
+    });
+    expect(await readFile(join(root, 'silero-vad', 'silero_vad.onnx'), 'utf8')).toBe(
+      'silero_vad.onnx',
+    );
+    expect(statSync(legacy, { throwIfNoEntry: false })).toBeUndefined();
   });
 
   it('更换下载源时复用已校验的文件，重新下载当前文件', async () => {
@@ -111,11 +136,7 @@ describe('语音模型下载', () => {
 
     models.startDownload('github');
 
-    const partial = join(
-      models.root,
-      '.download-sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17',
-      'silero_vad.onnx.github.part',
-    );
+    const partial = join(models.root, `.download-${legacyName}`, 'silero_vad.onnx.github.part');
 
     await vi.waitFor(() => expect(statSync(partial, { throwIfNoEntry: false })?.size).toBe(2));
     expect(await models.pause()).toEqual({ state: 'paused', progress: 80 });

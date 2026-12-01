@@ -139,7 +139,9 @@ export function createVoiceCapture(
         throw new ORPCError('CONFLICT', { message: '已经在收音，请先停止现有收音' });
       }
 
-      if (models.status().state !== 'ready') {
+      const directories = models.installedDirectories();
+
+      if (models.status().state !== 'ready' || !directories) {
         throw new ORPCError('PRECONDITION_FAILED', {
           message: '请先在「设置 › 语音转写」下载模型',
         });
@@ -149,7 +151,7 @@ export function createVoiceCapture(
 
       const worker = utilityProcess.fork(
         join(import.meta.dirname, 'voice-worker.js'),
-        [models.directory, String(silenceMs)],
+        [directories.recognizer, directories.vad, String(silenceMs)],
         { serviceName: 'Herald 语音转写' },
       );
 
