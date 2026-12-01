@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { ArrowDown } from 'lucide-react';
+import { Anchor, ArrowDown, Gift } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -10,14 +10,15 @@ import { rpc } from './rpc.ts';
 import { keepSubscribed } from './subscription.ts';
 import { useWorkspace } from './workspace-context.ts';
 
-type LiveMessages =
+type LiveEntries =
   Awaited<ReturnType<typeof rpc.rooms.watch>> extends AsyncIterable<infer Batch> ? Batch : never;
+type LiveEntry = LiveEntries[number];
 
 const keep = 200;
 
 function useDanmaku(bindingKey: string) {
   const { id: workspaceId } = useWorkspace();
-  const [snapshot, setSnapshot] = useState<{ key: string; messages: LiveMessages }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; entries: LiveEntries }>();
   const [disconnected, setDisconnected] = useState<string>();
 
   useEffect(() => {
@@ -30,11 +31,15 @@ function useDanmaku(bindingKey: string) {
         const stream = await rpc.rooms.watch({ workspaceId }, { signal });
         connected();
         // 每次订阅的第一批是服务端快照，用它替换断连前的旧列表。
-        let recent: LiveMessages | undefined;
+        let recent: LiveEntries | undefined;
 
         for await (const batch of stream) {
-          recent = recent ? [...recent, ...batch].slice(-keep) : batch.slice(-keep);
-          setSnapshot({ key: bindingKey, messages: recent });
+          recent = recent
+            ? [...recent, ...batch]
+                .sort((left, right) => left.receivedAt - right.receivedAt)
+                .slice(-keep)
+            : batch.slice(-keep);
+          setSnapshot({ key: bindingKey, entries: recent });
         }
       },
       onConnected: () => setDisconnected(undefined),
@@ -51,7 +56,7 @@ function useDanmaku(bindingKey: string) {
   }, [workspaceId, bindingKey]);
 
   return {
-    messages: snapshot?.key === bindingKey ? snapshot.messages : [],
+    entries: snapshot?.key === bindingKey ? snapshot.entries : [],
     disconnected: disconnected === bindingKey,
   };
 }
@@ -60,7 +65,7 @@ function useDanmaku(bindingKey: string) {
 export function DanmakuPanel() {
   const { data: rooms, isPending, isError } = useRooms();
   const bindingKey = rooms?.map(room => `${room.platform}:${room.roomId}`).join(',') ?? '';
-  const { messages, disconnected } = useDanmaku(bindingKey);
+  const { entries, disconnected } = useDanmaku(bindingKey);
   const list = useRef<HTMLOListElement>(null);
   const [following, setFollowing] = useState(true);
   const showPlatform = (rooms?.length ?? 0) > 1;
@@ -71,7 +76,7 @@ export function DanmakuPanel() {
     if (node && following) {
       node.scrollTop = node.scrollHeight;
     }
-  }, [messages, following]);
+  }, [entries, following]);
 
   return (
     <aside id="live-danmaku" className="danmaku-panel" aria-label="实时弹幕">
@@ -83,7 +88,7 @@ export function DanmakuPanel() {
       </header>
       <ConnectionNotice disconnected={disconnected} />
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {messages.length === 0 ? (
+        {entries.length === 0 ? (
           <p className="text-muted-foreground grid flex-1 place-items-center px-6 py-10 text-center text-xs">
             <DanmakuEmpty bound={Boolean(rooms?.length)} pending={isPending} error={isError} />
           </p>
@@ -97,26 +102,8 @@ export function DanmakuPanel() {
               setFollowing(node.scrollHeight - node.scrollTop - node.clientHeight < 24);
             }}
           >
-            {messages.map(message => (
-              <li
-                key={message.evidenceId}
-                className="danmaku-row"
-                title={new Date(message.receivedAt).toLocaleTimeString('zh-CN')}
-              >
-                <div className="text-muted-foreground flex min-w-0 items-baseline gap-2 text-xs">
-                  <span className="truncate">
-                    {message.authorName ?? message.authorId ?? '观众'}
-                  </span>
-                  {showPlatform && (
-                    <span className="danmaku-source" aria-label={platformLabels[message.platform]}>
-                      {shortPlatformLabels[message.platform]}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
-                  {message.text}
-                </p>
-              </li>
+            {entries.map(entry => (
+              <DanmakuRow key={entry.evidenceId} entry={entry} showPlatform={showPlatform} />
             ))}
           </ol>
         )}
@@ -128,12 +115,67 @@ export function DanmakuPanel() {
             onClick={() => setFollowing(true)}
           >
             <ArrowDown data-icon="inline-start" />
-            新弹幕
+            回到最新
           </Button>
         )}
       </div>
     </aside>
   );
+}
+
+function DanmakuRow({ entry, showPlatform }: { entry: LiveEntry; showPlatform: boolean }) {
+  const { kind, platform } = entry;
+  const { author, text, amount } = danmakuContent(entry);
+
+  return (
+    <li
+      className="danmaku-row"
+      data-kind={kind}
+      title={new Date(entry.receivedAt).toLocaleTimeString('zh-CN')}
+    >
+      <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
+        {kind === 'gift' && <Gift aria-hidden="true" className="size-3 shrink-0" />}
+        {kind === 'guard' && <Anchor aria-hidden="true" className="size-3 shrink-0" />}
+        {kind === 'superChat' && <span className="danmaku-sc-label shrink-0">SC</span>}
+        <span className="truncate">{author}</span>
+        {showPlatform && (
+          <span className="danmaku-source" aria-label={platformLabels[platform]}>
+            {shortPlatformLabels[platform]}
+          </span>
+        )}
+        {kind === 'superChat' && (
+          <span className="text-foreground ml-auto shrink-0 font-medium tabular-nums">
+            {amount}
+          </span>
+        )}
+      </div>
+      <p className="text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
+        {text}
+        {kind !== 'superChat' && amount !== null && (
+          <span className="text-muted-foreground ml-2 inline-block tabular-nums">{amount}</span>
+        )}
+      </p>
+    </li>
+  );
+}
+
+function danmakuContent(entry: LiveEntry) {
+  if (entry.kind === 'message') {
+    return { author: entry.authorName ?? entry.authorId ?? '观众', text: entry.text, amount: null };
+  }
+
+  const author = entry.viewer.name ?? entry.viewer.id ?? '观众';
+  const amount = entry.value === null ? null : `¥${formatYuan(entry.value)}`;
+
+  if (entry.kind === 'gift') {
+    return { author, text: `赠送 ${entry.giftName} ×${entry.count}`, amount };
+  }
+
+  if (entry.kind === 'guard') {
+    return { author, text: `开通 ${entry.guardName}`, amount };
+  }
+
+  return { author, text: entry.text, amount };
 }
 
 /** 订阅断开后提示正在重连，避免把停住的列表误认为没人发言。 */
@@ -182,4 +224,11 @@ function DanmakuEmpty({
       </Link>
     </span>
   );
+}
+
+const yuan = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2, useGrouping: false });
+
+/** 金额最多保留两位小数，避免浮点误差直接显示出来。 */
+function formatYuan(value: number) {
+  return yuan.format(value);
 }

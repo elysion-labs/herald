@@ -17,9 +17,15 @@ interface RoomConnection {
   error?: string;
   received: number;
   recent: LiveMessage[];
+  recentActivities: PanelActivity[];
 }
 
 export type LiveMessage = LiveChatMessage & { evidenceId: string };
+
+type PanelActivity = Extract<LiveActivity, { kind: 'gift' | 'superChat' | 'guard' }> & {
+  evidenceId: string;
+};
+type PanelEntry = (LiveMessage & { kind: 'message' }) | PanelActivity;
 
 const recentLimit = 30;
 
@@ -68,9 +74,14 @@ export function openLiveRooms(db: Database, workspaceId: string) {
 
   const connections = new Map<LivePlatform, RoomConnection>();
 
-  /** 去重后的新弹幕广播：实时弹幕浮窗与自动提醒都订阅它。 */
   const lifetime = new AbortController();
-  const events = new EventEmitter<{ message: [LiveMessage]; activity: [LiveActivity] }>();
+
+  const events = new EventEmitter<{
+    message: [LiveMessage];
+    activity: [LiveActivity];
+    panelEntry: [PanelEntry];
+  }>();
+
   events.setMaxListeners(0);
 
   function stop(platform: LivePlatform) {
@@ -99,7 +110,7 @@ export function openLiveRooms(db: Database, workspaceId: string) {
       return;
     }
 
-    const connection: RoomConnection = { received: 0, recent: [] };
+    const connection: RoomConnection = { received: 0, recent: [], recentActivities: [] };
     connections.set(platform, connection);
 
     try {
@@ -110,8 +121,15 @@ export function openLiveRooms(db: Database, workspaceId: string) {
           connection.error = explainFailure(error);
         },
         onActivity(activity) {
-          if (connections.get(platform) === connection) {
-            events.emit('activity', activity);
+          if (connections.get(platform) !== connection) {
+            return;
+          }
+
+          const remembered = rememberActivity(connection, activity);
+          events.emit('activity', activity);
+
+          if (remembered) {
+            events.emit('panelEntry', remembered);
           }
         },
         onMessage(message) {
@@ -123,6 +141,7 @@ export function openLiveRooms(db: Database, workspaceId: string) {
 
           if (remembered) {
             events.emit('message', remembered);
+            events.emit('panelEntry', { ...remembered, kind: 'message' });
           }
         },
       });
@@ -152,7 +171,7 @@ export function openLiveRooms(db: Database, workspaceId: string) {
 
       return () => events.off('message', listener);
     },
-    /** 先推送最近的弹幕快照，再逐条推送新弹幕。 */
+    /** 先推送弹幕和互动快照，再逐条推送新条目。 */
     async *watch(platform: LivePlatform | undefined, signal?: AbortSignal) {
       const combined = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
 
@@ -160,17 +179,28 @@ export function openLiveRooms(db: Database, workspaceId: string) {
         return;
       }
 
-      const updates = on(events, 'message', { signal: combined });
+      const updates = on(events, 'panelEntry', { signal: combined });
 
       try {
         const selected = platform ? [platform] : boundPlatforms();
         yield selected
-          .flatMap(item => connections.get(item)?.recent ?? [])
+          .flatMap((item): PanelEntry[] => {
+            const connection = connections.get(item);
+
+            if (!connection) {
+              return [];
+            }
+
+            return [
+              ...connection.recent.map(message => ({ ...message, kind: 'message' as const })),
+              ...connection.recentActivities,
+            ];
+          })
           .sort((left, right) => left.receivedAt - right.receivedAt);
 
-        for await (const [message] of updates as AsyncIterableIterator<[LiveMessage]>) {
-          if (!platform || message.platform === platform) {
-            yield [message];
+        for await (const [entry] of updates as AsyncIterableIterator<[PanelEntry]>) {
+          if (!platform || entry.platform === platform) {
+            yield [entry];
           }
         }
       } catch (error) {
@@ -246,6 +276,28 @@ function rememberMessage(connection: RoomConnection, message: LiveChatMessage) {
 
   if (connection.recent.length > recentLimit) {
     connection.recent.shift();
+  }
+
+  return remembered;
+}
+
+function rememberActivity(connection: RoomConnection, activity: LiveActivity) {
+  if (activity.kind === 'entry' || activity.kind === 'follow') {
+    return undefined;
+  }
+
+  const { key, kind } = activity;
+  const recent = connection.recentActivities;
+
+  if (key && recent.some(item => item.kind === kind && item.key === key)) {
+    return undefined;
+  }
+
+  const remembered: PanelActivity = { ...activity, evidenceId: randomUUID() };
+  recent.push(remembered);
+
+  if (recent.length > recentLimit) {
+    recent.shift();
   }
 
   return remembered;
