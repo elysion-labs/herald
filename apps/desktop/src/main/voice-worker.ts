@@ -51,18 +51,18 @@ const { OfflineRecognizer, Vad } = createRequire(import.meta.url)('sherpa-onnx-n
   ) => Vad;
 };
 
-const [directory, silence] = process.argv.slice(2);
+const [recognizerDirectory, vadDirectory, silence] = process.argv.slice(2);
 const port = process.parentPort;
 
 const recognizer = new OfflineRecognizer({
   featConfig: { sampleRate: voiceSampleRate, featureDim: 80 },
   modelConfig: {
     senseVoice: {
-      model: join(directory, 'model.int8.onnx'),
+      model: join(recognizerDirectory, 'model.int8.onnx'),
       language: 'auto',
       useInverseTextNormalization: 1,
     },
-    tokens: join(directory, 'tokens.txt'),
+    tokens: join(recognizerDirectory, 'tokens.txt'),
     numThreads: 2,
     provider: 'cpu',
   },
@@ -71,7 +71,7 @@ const recognizer = new OfflineRecognizer({
 const vad = new Vad(
   {
     sileroVad: {
-      model: join(directory, 'silero_vad.onnx'),
+      model: join(vadDirectory, 'silero_vad.onnx'),
       threshold: 0.5,
       minSpeechDuration: 0.2,
       minSilenceDuration: Number(silence) / 1000,

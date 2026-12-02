@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Mic, Trash2 } from 'lucide-react';
+import { Download, FolderOpen, Mic, Pause, Play, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-import type { VoiceSettings } from '../shared/voice-settings.ts';
+import type { VoiceDownloadSource, VoiceSettings } from '../shared/voice-settings.ts';
 import { rpc } from './rpc.ts';
 
 export const voiceSettingsQuery = queryOptions({
@@ -25,15 +25,33 @@ export const voiceSettingsQuery = queryOptions({
 export const voiceModelQuery = queryOptions({
   queryKey: ['voice-model'],
   queryFn: ({ signal }) => rpc.voiceModels.status(undefined, { signal }),
-  refetchInterval: query => (query.state.data?.state === 'downloading' ? 500 : false),
+  refetchInterval: query => (isModelBusy(query.state.data?.state) ? 500 : false),
 });
 
 type ModelStatus = Awaited<ReturnType<typeof rpc.voiceModels.status>>;
 
+function isModelBusy(state: ModelStatus['state'] | undefined) {
+  return (
+    state === 'downloading' || state === 'pausing' || state === 'installing' || state === 'deleting'
+  );
+}
+
 function modelLabel(status: ModelStatus | undefined) {
   switch (status?.state) {
     case 'downloading': {
-      return status.progress === 100 ? '正在安装…' : `正在下载 ${status.progress}%`;
+      return `正在下载 ${status.progress}%`;
+    }
+
+    case 'pausing': {
+      return '正在暂停…';
+    }
+
+    case 'paused': {
+      return `已暂停 ${status.progress}%`;
+    }
+
+    case 'installing': {
+      return '正在安装…';
     }
 
     case 'ready': {
@@ -58,48 +76,106 @@ function modelLabel(status: ModelStatus | undefined) {
   }
 }
 
-function VoiceModelField() {
+interface ModelAction {
+  method: 'download' | 'pause' | 'deleteDownload' | 'remove';
+  label: string;
+  icon: typeof Download;
+}
+
+const resumeActions: ModelAction[] = [
+  { method: 'download', label: '继续', icon: Play },
+  { method: 'deleteDownload', label: '删除下载', icon: Trash2 },
+];
+
+const modelActions: Partial<Record<ModelStatus['state'], ModelAction[]>> = {
+  missing: [{ method: 'download', label: '下载', icon: Download }],
+  downloading: [{ method: 'pause', label: '暂停', icon: Pause }],
+  paused: resumeActions,
+  failed: resumeActions,
+  ready: [{ method: 'remove', label: '删除', icon: Trash2 }],
+};
+
+function VoiceDownloadSourceField({
+  settings,
+  disabled,
+  saveSource,
+}: {
+  settings: VoiceSettings | undefined;
+  disabled: boolean;
+  saveSource: (source: VoiceDownloadSource) => void;
+}) {
+  return (
+    <Field orientation="horizontal">
+      <FieldContent>
+        <FieldLabel htmlFor="voice-model-source">模型下载源</FieldLabel>
+      </FieldContent>
+      <Select
+        value={settings?.downloadSource ?? 'github'}
+        disabled={disabled || !settings}
+        onValueChange={saveSource}
+      >
+        <SelectTrigger id="voice-model-source">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" align="end">
+          <SelectItem value="github">GitHub 官方</SelectItem>
+          <SelectItem value="mirror">GitHub 镜像</SelectItem>
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+function VoiceModelField({
+  settings,
+  saving,
+  saveSource,
+}: {
+  settings: VoiceSettings | undefined;
+  saving: boolean;
+  saveSource: (source: VoiceDownloadSource) => void;
+}) {
   const client = useQueryClient();
   const { data, error } = useQuery(voiceModelQuery);
 
   const action = useMutation({
-    mutationFn: (remove: boolean) =>
-      remove ? rpc.voiceModels.remove() : rpc.voiceModels.download(),
-    onMutate: removing =>
-      client.setQueryData(
-        voiceModelQuery.queryKey,
-        removing ? { state: 'deleting' } : { state: 'downloading', progress: 0 },
-      ),
+    mutationFn: (method: ModelAction['method']) => rpc.voiceModels[method](),
+    onSuccess: status => client.setQueryData(voiceModelQuery.queryKey, status),
     onSettled: () => client.invalidateQueries(voiceModelQuery),
   });
 
-  const state = data?.state ?? '';
-  const ready = state === 'ready';
-  const canChange = ['ready', 'missing', 'failed'].includes(state);
+  const state = data?.state;
+  const actions = state ? modelActions[state] : undefined;
   const requestError = action.error ?? error;
   const message = requestError?.message ?? (data?.state === 'failed' ? data.error : '');
-  const Icon = ready ? Trash2 : Download;
 
   return (
     <>
+      <VoiceDownloadSourceField
+        settings={settings}
+        disabled={saving || action.isPending || isModelBusy(state)}
+        saveSource={saveSource}
+      />
       <Field orientation="horizontal">
         <FieldContent>
-          <FieldLabel htmlFor="voice-model">本地识别模型</FieldLabel>
+          <FieldLabel>本地识别模型</FieldLabel>
           <FieldDescription>SenseVoice int8 和 Silero VAD，下载约 164 MB。</FieldDescription>
         </FieldContent>
-        <div className="flex shrink-0 items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="text-muted-foreground text-xs" role="status">
             {modelLabel(data)}
           </span>
-          <Button
-            id="voice-model"
-            variant="outline"
-            disabled={!canChange || action.isPending}
-            onClick={() => action.mutate(ready)}
-          >
-            <Icon data-icon="inline-start" />
-            {ready ? '删除' : '下载'}
-          </Button>
+          {actions?.map(({ method, label, icon: Icon }) => (
+            <Button
+              key={method}
+              variant="outline"
+              disabled={action.isPending || (method === 'download' && (!settings || saving))}
+              onClick={() => action.mutate(method)}
+            >
+              <Icon data-icon="inline-start" />
+              {label}
+            </Button>
+          ))}
         </div>
       </Field>
       {message && (
@@ -108,6 +184,48 @@ function VoiceModelField() {
         </p>
       )}
     </>
+  );
+}
+
+function VoiceModelDirectory() {
+  const directory = useQuery({
+    queryKey: ['voice-model-directory'],
+    queryFn: ({ signal }) => rpc.voiceModels.directory(undefined, { signal }),
+    staleTime: Infinity,
+  });
+
+  const open = useMutation({ mutationFn: () => rpc.voiceModels.openDirectory() });
+  const error = open.error ?? directory.error;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>语音模型目录</CardTitle>
+        <CardDescription>存放本地识别模型。</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center gap-2">
+        <code
+          title={directory.data}
+          className="bg-muted min-w-0 flex-1 truncate rounded-md px-2.5 py-1.5 text-xs"
+        >
+          {directory.data ?? (directory.error ? '无法读取路径' : '正在读取…')}
+        </code>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!directory.data || open.isPending}
+          onClick={() => open.mutate()}
+        >
+          <FolderOpen data-icon="inline-start" />
+          打开目录
+        </Button>
+        {error && (
+          <p role="alert" className="text-destructive w-full text-sm">
+            {error.message}
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -238,70 +356,77 @@ export function VoiceSettingsPanel() {
   const message = deviceError || save.error?.message;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>语音转写</CardTitle>
-        <CardDescription>麦克风设置适用于所有工作区。</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3">
-        {data ? (
-          <Field orientation="horizontal">
-            <FieldContent>
-              <FieldLabel htmlFor="voice-microphone">输入音源</FieldLabel>
-              <FieldDescription>允许访问后可查看麦克风名称。</FieldDescription>
-            </FieldContent>
-            <div className="flex shrink-0 flex-wrap justify-end gap-2">
-              <Select
-                value={data.deviceId}
-                disabled={save.isPending}
-                onValueChange={deviceId => save.mutate({ deviceId })}
-              >
-                <SelectTrigger id="voice-microphone" className="max-w-60">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper" align="end">
-                  <SelectItem value="default">系统默认</SelectItem>
-                  {isUnavailable && (
-                    <SelectItem value={data.deviceId} disabled>
-                      已选设备不可用
-                    </SelectItem>
-                  )}
-                  {microphones.map((device, index) => (
-                    <SelectItem key={device.deviceId} value={device.deviceId}>
-                      {device.label || `麦克风 ${index + 1}`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                variant="outline"
-                disabled={authorize.isPending}
-                onClick={() => authorize.mutate()}
-              >
-                <Mic data-icon="inline-start" />
-                查看设备
-              </Button>
-            </div>
-          </Field>
-        ) : (
-          <p role={error ? 'alert' : 'status'} className="text-muted-foreground text-sm">
-            {error?.message ?? '正在加载…'}
-          </p>
-        )}
-        {message && (
-          <p role="alert" className="text-destructive text-sm">
-            {message}
-          </p>
-        )}
-        <VoiceModelField />
-        {data && (
-          <SilenceField
-            silenceMs={data.silenceMs}
-            disabled={save.isPending}
-            save={silenceMs => save.mutate({ silenceMs })}
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>语音转写</CardTitle>
+          <CardDescription>麦克风设置适用于所有工作区。</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {data ? (
+            <Field orientation="horizontal">
+              <FieldContent>
+                <FieldLabel htmlFor="voice-microphone">输入音源</FieldLabel>
+                <FieldDescription>允许访问后可查看麦克风名称。</FieldDescription>
+              </FieldContent>
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                <Select
+                  value={data.deviceId}
+                  disabled={save.isPending}
+                  onValueChange={deviceId => save.mutate({ deviceId })}
+                >
+                  <SelectTrigger id="voice-microphone" className="max-w-60">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="end">
+                    <SelectItem value="default">系统默认</SelectItem>
+                    {isUnavailable && (
+                      <SelectItem value={data.deviceId} disabled>
+                        已选设备不可用
+                      </SelectItem>
+                    )}
+                    {microphones.map((device, index) => (
+                      <SelectItem key={device.deviceId} value={device.deviceId}>
+                        {device.label || `麦克风 ${index + 1}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  variant="outline"
+                  disabled={authorize.isPending}
+                  onClick={() => authorize.mutate()}
+                >
+                  <Mic data-icon="inline-start" />
+                  查看设备
+                </Button>
+              </div>
+            </Field>
+          ) : (
+            <p role={error ? 'alert' : 'status'} className="text-muted-foreground text-sm">
+              {error?.message ?? '正在加载…'}
+            </p>
+          )}
+          {message && (
+            <p role="alert" className="text-destructive text-sm">
+              {message}
+            </p>
+          )}
+          <VoiceModelField
+            settings={data}
+            saving={save.isPending}
+            saveSource={downloadSource => save.mutate({ downloadSource })}
           />
-        )}
-      </CardContent>
-    </Card>
+          {data && (
+            <SilenceField
+              silenceMs={data.silenceMs}
+              disabled={save.isPending}
+              save={silenceMs => save.mutate({ silenceMs })}
+            />
+          )}
+        </CardContent>
+      </Card>
+      <VoiceModelDirectory />
+    </>
   );
 }

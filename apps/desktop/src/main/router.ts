@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, on } from 'node:events';
+import { mkdir } from 'node:fs/promises';
 
 import { adapters } from '@herald/live';
 import type { LivePlatform } from '@herald/live';
@@ -376,7 +377,21 @@ export function createRouter(
     },
     voiceModels: {
       status: os.handler(() => voiceModels.status()),
-      download: os.handler(() => voiceModels.startDownload()),
+      directory: os.handler(() => voiceModels.root),
+      openDirectory: os.handler(async () => {
+        await mkdir(voiceModels.root, { recursive: true });
+        const error = await shell.openPath(voiceModels.root);
+
+        if (error) {
+          throw new ORPCError('INTERNAL_SERVER_ERROR', {
+            message: '无法打开语音模型目录',
+            cause: error,
+          });
+        }
+      }),
+      download: os.handler(() => voiceModels.startDownload(settings.voice().downloadSource)),
+      pause: os.handler(() => voiceModels.pause()),
+      deleteDownload: os.handler(() => voiceModels.deleteDownload()),
       remove: os.handler(() => {
         if (voice.isActive()) {
           throw new ORPCError('CONFLICT', { message: '请先停止收音，再删除语音模型' });
