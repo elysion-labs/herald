@@ -1,5 +1,11 @@
 # desktop
 
+## 0.1.0-beta.4
+
+### Patch Changes
+
+- 9d037b0: 语音模型下载支持切换 GitHub 官方源和镜像、暂停续传以及删除未完成的下载。语音转写设置可以直接打开本地模型目录。
+
 ## 0.1.0-beta.3
 
 ### Minor Changes
